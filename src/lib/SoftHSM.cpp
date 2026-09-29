@@ -6525,6 +6525,37 @@ CK_RV SoftHSM::AsymVerifyInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMech
 				mechanismParam = &slhdsaParam;
 			}
 			break;
+		case CKM_HASH_SLH_DSA:
+		{
+			mechanism = AsymMech::SLHDSA;
+			bAllowMultiPartOp = false;
+			isSLHDSA = true;
+			// Parameters are required to describe the pre-hash function
+			if (pMechanism->pParameter == NULL_PTR ||
+			    pMechanism->ulParameterLen != sizeof(CK_HASH_SIGN_ADDITIONAL_CONTEXT))
+			{
+				ERROR_MSG("Invalid parameters");
+				return CKR_ARGUMENTS_BAD;
+			}
+			CK_HASH_SIGN_ADDITIONAL_CONTEXT* ckHashSignAdditionalContext = (CK_HASH_SIGN_ADDITIONAL_CONTEXT*) pMechanism->pParameter;
+			// hedgeVariant is ignored on verification
+			CK_RV rv = SLHDSAUtil::setHashOid(ckHashSignAdditionalContext->hash, &slhdsaParam.hashOid, &slhdsaParam.hashDigestLen);
+			if (rv != CKR_OK) {
+				return rv;
+			}
+			if (ckHashSignAdditionalContext->ulContextLen > 0) {
+				if (ckHashSignAdditionalContext->pContext == NULL_PTR ||
+					ckHashSignAdditionalContext->ulContextLen > 255)
+				{
+					ERROR_MSG("Invalid parameters");
+					return CKR_ARGUMENTS_BAD;
+				}
+				slhdsaParam.additionalContext = ByteString(ckHashSignAdditionalContext->pContext, ckHashSignAdditionalContext->ulContextLen);
+			}
+			DEBUG_MSG("Verify HASH_SLHDSA additionalContextLen=%lu, hash=%lu", (unsigned long)slhdsaParam.additionalContext.size(), (unsigned long)ckHashSignAdditionalContext->hash);
+			mechanismParam = &slhdsaParam;
+			break;
+		}
 #endif
 		default:
 			return CKR_MECHANISM_INVALID;
@@ -6798,6 +6829,15 @@ static CK_RV AsymVerify(Session* session, CK_BYTE_PTR pData, CK_ULONG ulDataLen,
 		session->resetOp();
 		return CKR_SIGNATURE_LEN_RANGE;
 	}
+
+#ifdef WITH_SLH_DSA
+	if (mechanism == AsymMech::SLHDSA && !checkSLHDSADigestLength(mechanismParam, ulDataLen))
+	{
+		ERROR_MSG("The data length (%lu) does not match the pre-hash digest length", ulDataLen);
+		session->resetOp();
+		return CKR_DATA_LEN_RANGE;
+	}
+#endif
 
 	// Get the data
 	ByteString data;
