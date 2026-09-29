@@ -20,12 +20,14 @@
 SLHDSAMechanismParam::SLHDSAMechanismParam()
 {
 	this->hedgeType = Hedge::HEDGE_PREFERRED;
+	this->hashDigestLen = 0;
 }
 
 /** \brief SLHDSAMechanismParam */
 SLHDSAMechanismParam::SLHDSAMechanismParam(Hedge::Type hedgeType)
 {
 	this->hedgeType = hedgeType;
+	this->hashDigestLen = 0;
 }
 
 /** \brief SLHDSAMechanismParam */
@@ -33,6 +35,7 @@ SLHDSAMechanismParam::SLHDSAMechanismParam(Hedge::Type hedgeType, const ByteStri
 {
 	this->hedgeType = hedgeType;
 	this->additionalContext = additionalContext;
+	this->hashDigestLen = 0;
 }
 
 // Set the type

@@ -27,6 +27,10 @@ public:
 	Hedge::Type hedgeType;
 	/** \brief Additional Context */
 	ByteString additionalContext;
+	/** \brief The DER-encoded OID of the pre-hash algorithm, if applicable (otherwise empty). */
+	ByteString hashOid;
+	/** \brief The digest length expected for the given pre-hash algorithm, in bytes, if applicable. */
+	size_t hashDigestLen;
 
 	/** \brief The type */
 	static const char* type;
