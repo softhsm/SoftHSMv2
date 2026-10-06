@@ -69,6 +69,25 @@ CK_RV P11Attribute::updateAttr(Token *token, bool isPrivate, CK_VOID_PTR pValue,
 	return CKR_OK;
 }
 
+// Retrieve the plain value of a byte string attribute
+CK_RV P11Attribute::retrieveAttrByteString(Token *token, bool isPrivate, const OSAttribute& attr, ByteString& value)
+{
+	if (isPrivate && attr.getByteStringValue().size() != 0)
+	{
+		if (!token->decrypt(attr.getByteStringValue(), value))
+		{
+			ERROR_MSG("Internal error: failed to decrypt private attribute value");
+			return CKR_GENERAL_ERROR;
+		}
+	}
+	else
+	{
+		value = attr.getByteStringValue();
+	}
+
+	return CKR_OK;
+}
+
 bool P11Attribute::isModifiable()
 {
 	// Get the CKA_MODIFIABLE attribute, when the attribute is
@@ -273,18 +292,13 @@ CK_RV P11Attribute::retrieve(Token *token, bool isPrivate, CK_VOID_PTR pValue, C
 		// Lower level attribute has to be variable sized.
 		if (attr.isByteStringAttribute())
 		{
-			if (isPrivate && attr.getByteStringValue().size() != 0)
+			ByteString value;
+			CK_RV res = retrieveAttrByteString(token, isPrivate, attr, value);
+			if (res != CKR_OK)
 			{
-				ByteString value;
-				if (!token->decrypt(attr.getByteStringValue(),value))
-				{
-					ERROR_MSG("Internal error: failed to decrypt private attribute value");
-					return CKR_GENERAL_ERROR;
-				}
-				attrSize = value.size();
+				return res;
 			}
-			else
-				attrSize = attr.getByteStringValue().size();
+			attrSize = value.size();
 		}
 		else if (attr.isMechanismTypeSetAttribute())
 		{
@@ -332,22 +346,15 @@ CK_RV P11Attribute::retrieve(Token *token, bool isPrivate, CK_VOID_PTR pValue, C
 		}
 		else if (attr.isByteStringAttribute())
 		{
-			if (isPrivate && attr.getByteStringValue().size() != 0)
+			ByteString value;
+			CK_RV res = retrieveAttrByteString(token, isPrivate, attr, value);
+			if (res != CKR_OK)
 			{
-				ByteString value;
-				if (!token->decrypt(attr.getByteStringValue(),value))
-				{
-					ERROR_MSG("Internal error: failed to decrypt private attribute value");
-					return CKR_GENERAL_ERROR;
-				}
-				if (value.size() !=  0) {
-					const unsigned char* attrPtr = value.const_byte_str();
-					memcpy(pValue,attrPtr,attrSize);
-				}
+				return res;
 			}
-			else if (attr.getByteStringValue().size() != 0)
+			if (value.size() != 0)
 			{
-				const unsigned char* attrPtr = attr.getByteStringValue().const_byte_str();
+				const unsigned char* attrPtr = value.const_byte_str();
 				memcpy(pValue,attrPtr,attrSize);
 			}
 		}
@@ -1192,7 +1199,7 @@ bool P11AttrStartDate::setDefault()
 }
 
 // Update the value if allowed
-CK_RV P11AttrStartDate::updateAttr(Token* /*token*/, bool /*isPrivate*/, CK_VOID_PTR pValue, CK_ULONG ulValueLen, int /*op*/)
+CK_RV P11AttrStartDate::updateAttr(Token* token, bool isPrivate, CK_VOID_PTR pValue, CK_ULONG ulValueLen, int op)
 {
 	// Attribute specific checks
 
@@ -1202,9 +1209,7 @@ CK_RV P11AttrStartDate::updateAttr(Token* /*token*/, bool /*isPrivate*/, CK_VOID
 	}
 
 	// Store data
-	osobject->setAttribute(type, ByteString((unsigned char*)pValue, ulValueLen));
-
-	return CKR_OK;
+	return P11Attribute::updateAttr(token, isPrivate, pValue, ulValueLen, op);
 }
 
 /*****************************************
@@ -1219,7 +1224,7 @@ bool P11AttrEndDate::setDefault()
 }
 
 // Update the value if allowed
-CK_RV P11AttrEndDate::updateAttr(Token* /*token*/, bool /*isPrivate*/, CK_VOID_PTR pValue, CK_ULONG ulValueLen, int /*op*/)
+CK_RV P11AttrEndDate::updateAttr(Token* token, bool isPrivate, CK_VOID_PTR pValue, CK_ULONG ulValueLen, int op)
 {
 	// Attribute specific checks
 
@@ -1229,9 +1234,7 @@ CK_RV P11AttrEndDate::updateAttr(Token* /*token*/, bool /*isPrivate*/, CK_VOID_P
 	}
 
 	// Store data
-	osobject->setAttribute(type, ByteString((unsigned char*)pValue, ulValueLen));
-
-	return CKR_OK;
+	return P11Attribute::updateAttr(token, isPrivate, pValue, ulValueLen, op);
 }
 
 /*****************************************

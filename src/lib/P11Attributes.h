@@ -123,6 +123,9 @@ protected:
 	// Update the value if allowed
 	virtual CK_RV updateAttr(Token *token, bool isPrivate, CK_VOID_PTR pValue, CK_ULONG ulValueLen, int op);
 
+	// Retrieve the plain value of a byte string attribute
+	CK_RV retrieveAttrByteString(Token *token, bool isPrivate, const OSAttribute& attr, ByteString& value);
+
 	// Helper functions
 	bool isModifiable();
 	bool isSensitive();
