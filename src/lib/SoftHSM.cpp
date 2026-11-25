@@ -1793,6 +1793,7 @@ CK_RV SoftHSM::C_Login(CK_SESSION_HANDLE hSession, CK_USER_TYPE userType, CK_UTF
 	// Get the session
 	SessionRef session = handleManager->getSession(hSession);
 	if (session == NULL) return CKR_SESSION_HANDLE_INVALID;
+	MutexLocker opLock(session->getOpMutex());
 
 	// Get the PIN
 	if (pPin == NULL_PTR) return CKR_ARGUMENTS_BAD;
@@ -2232,6 +2233,7 @@ CK_RV SoftHSM::C_FindObjectsInit(CK_SESSION_HANDLE hSession, CK_ATTRIBUTE_PTR pT
 	// Get the session
 	SessionRef session = handleManager->getSession(hSession);
 	if (session == NULL) return CKR_SESSION_HANDLE_INVALID;
+	MutexLocker opLock(session->getOpMutex());
 
 	// Get the slot
 	Slot* slot = session->getSlot();
@@ -2404,6 +2406,7 @@ CK_RV SoftHSM::C_FindObjects(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE_PTR ph
 	// Get the session
 	SessionRef session = handleManager->getSession(hSession);
 	if (session == NULL) return CKR_SESSION_HANDLE_INVALID;
+	MutexLocker opLock(session->getOpMutex());
 
 	// Check if we are doing the correct operation
 	if (session->getOpType() != SESSION_OP_FIND) return CKR_OPERATION_NOT_INITIALIZED;
@@ -2429,6 +2432,7 @@ CK_RV SoftHSM::C_FindObjectsFinal(CK_SESSION_HANDLE hSession)
 	// Get the session
 	SessionRef session = handleManager->getSession(hSession);
 	if (session == NULL) return CKR_SESSION_HANDLE_INVALID;
+	MutexLocker opLock(session->getOpMutex());
 
 	// Check if we are doing the correct operation
 	if (session->getOpType() != SESSION_OP_FIND) return CKR_OPERATION_NOT_INITIALIZED;
@@ -2472,6 +2476,7 @@ CK_RV SoftHSM::SymEncryptInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMech
 	// Get the session
 	SessionRef session = handleManager->getSession(hSession);
 	if (session == NULL) return CKR_SESSION_HANDLE_INVALID;
+	MutexLocker opLock(session->getOpMutex());
 
 	// Check if we have another operation
 	if (session->getOpType() != SESSION_OP_NONE) return CKR_OPERATION_ACTIVE;
@@ -2825,6 +2830,7 @@ CK_RV SoftHSM::AsymEncryptInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMec
 	// Get the session
 	SessionRef session = handleManager->getSession(hSession);
 	if (session == NULL) return CKR_SESSION_HANDLE_INVALID;
+	MutexLocker opLock(session->getOpMutex());
 
 	// Check if we have another operation
 	if (session->getOpType() != SESSION_OP_NONE) return CKR_OPERATION_ACTIVE;
@@ -3045,7 +3051,7 @@ static CK_RV AsymEncrypt(Session* session, CK_BYTE_PTR pData, CK_ULONG ulDataLen
 	AsymMech::Type mechanism = session->getMechanism();
 	MechanismParam* mechanismParam = session->getMechanismParam();
 	PublicKey* publicKey = session->getPublicKey();
-		
+
 	if (asymCrypto == NULL || !session->getAllowSinglePartOp() || publicKey == NULL)
 	{
 		session->resetOp();
@@ -3117,6 +3123,7 @@ CK_RV SoftHSM::C_Encrypt(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pData, CK_ULONG
 	// Get the session
 	SessionRef session = handleManager->getSession(hSession);
 	if (session == NULL) return CKR_SESSION_HANDLE_INVALID;
+	MutexLocker opLock(session->getOpMutex());
 
 	if ((pData == NULL_PTR) || (pulEncryptedDataLen == NULL_PTR))
 	{
@@ -3223,6 +3230,7 @@ CK_RV SoftHSM::C_EncryptUpdate(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pData, CK
 	// Get the session
 	SessionRef session = handleManager->getSession(hSession);
 	if (session == NULL) return CKR_SESSION_HANDLE_INVALID;
+	MutexLocker opLock(session->getOpMutex());
 
 	if ((pData == NULL_PTR) || (pulEncryptedDataLen == NULL_PTR))
 	{
@@ -3328,6 +3336,7 @@ CK_RV SoftHSM::C_EncryptFinal(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pEncrypted
 	// Get the session
 	SessionRef session = handleManager->getSession(hSession);
 	if (session == NULL) return CKR_SESSION_HANDLE_INVALID;
+	MutexLocker opLock(session->getOpMutex());
 
 	// Github issue #469, check NULL_PTR on pulEncryptedDataLen
 	if (pulEncryptedDataLen == NULL)
@@ -3355,6 +3364,7 @@ CK_RV SoftHSM::SymDecryptInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMech
 	// Get the session
 	SessionRef session = handleManager->getSession(hSession);
 	if (session == NULL) return CKR_SESSION_HANDLE_INVALID;
+	MutexLocker opLock(session->getOpMutex());
 
 	// Get the token
 	Token* token = session->getToken();
@@ -3709,6 +3719,7 @@ CK_RV SoftHSM::AsymDecryptInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMec
 	// Get the session
 	SessionRef session = handleManager->getSession(hSession);
 	if (session == NULL) return CKR_SESSION_HANDLE_INVALID;
+	MutexLocker opLock(session->getOpMutex());
 
 	// Get the token
 	Token* token = session->getToken();
@@ -3999,6 +4010,7 @@ CK_RV SoftHSM::C_Decrypt(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pEncryptedData,
 	// Get the session
 	SessionRef session = handleManager->getSession(hSession);
 	if (session == NULL) return CKR_SESSION_HANDLE_INVALID;
+	MutexLocker opLock(session->getOpMutex());
 
 	if ((pEncryptedData == NULL_PTR) || (pulDataLen == NULL_PTR))
 	{
@@ -4108,6 +4120,7 @@ CK_RV SoftHSM::C_DecryptUpdate(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pEncrypte
 	// Get the session
 	SessionRef session = handleManager->getSession(hSession);
 	if (session == NULL) return CKR_SESSION_HANDLE_INVALID;
+	MutexLocker opLock(session->getOpMutex());
 
 	if ((pEncryptedData == NULL_PTR) || (pDataLen == NULL_PTR))
 	{
@@ -4217,6 +4230,7 @@ CK_RV SoftHSM::C_DecryptFinal(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pData, CK_
 	// Get the session
 	SessionRef session = handleManager->getSession(hSession);
 	if (session == NULL) return CKR_SESSION_HANDLE_INVALID;
+	MutexLocker opLock(session->getOpMutex());
 
 	// Github issue #469, check NULL_PTR on pDataLen
 	if (pDataLen == NULL)
@@ -4244,6 +4258,7 @@ CK_RV SoftHSM::C_DigestInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechan
 	// Get the session
 	SessionRef session = handleManager->getSession(hSession);
 	if (session == NULL) return CKR_SESSION_HANDLE_INVALID;
+	MutexLocker opLock(session->getOpMutex());
 
 	// Check if we have another operation
 	if (session->getOpType() != SESSION_OP_NONE) return CKR_OPERATION_ACTIVE;
@@ -4319,6 +4334,7 @@ CK_RV SoftHSM::C_Digest(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pData, CK_ULONG 
 	// Get the session
 	SessionRef session = handleManager->getSession(hSession);
 	if (session == NULL) return CKR_SESSION_HANDLE_INVALID;
+	MutexLocker opLock(session->getOpMutex());
 
 	// Check if we are doing the correct operation
 	if (session->getOpType() != SESSION_OP_DIGEST) return CKR_OPERATION_NOT_INITIALIZED;
@@ -4381,6 +4397,7 @@ CK_RV SoftHSM::C_DigestUpdate(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pPart, CK_
 	// Get the session
 	SessionRef session = handleManager->getSession(hSession);
 	if (session == NULL) return CKR_SESSION_HANDLE_INVALID;
+	MutexLocker opLock(session->getOpMutex());
 
 	// Check if we are doing the correct operation
 	if (session->getOpType() != SESSION_OP_DIGEST) return CKR_OPERATION_NOT_INITIALIZED;
@@ -4406,6 +4423,7 @@ CK_RV SoftHSM::C_DigestKey(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hObject)
 	// Get the session
 	SessionRef session = handleManager->getSession(hSession);
 	if (session == NULL) return CKR_SESSION_HANDLE_INVALID;
+	MutexLocker opLock(session->getOpMutex());
 
 	// Get the token
 	Token* token = session->getToken();
@@ -4488,6 +4506,7 @@ CK_RV SoftHSM::C_DigestFinal(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pDigest, CK
 	// Get the session
 	SessionRef session = handleManager->getSession(hSession);
 	if (session == NULL) return CKR_SESSION_HANDLE_INVALID;
+	MutexLocker opLock(session->getOpMutex());
 
 	// Check if we are doing the correct operation
 	if (session->getOpType() != SESSION_OP_DIGEST) return CKR_OPERATION_NOT_INITIALIZED;
@@ -4569,6 +4588,7 @@ CK_RV SoftHSM::MacSignInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechani
 	// Get the session
 	SessionRef session = handleManager->getSession(hSession);
 	if (session == NULL) return CKR_SESSION_HANDLE_INVALID;
+	MutexLocker opLock(session->getOpMutex());
 
 	// Check if we have another operation
 	if (session->getOpType() != SESSION_OP_NONE) return CKR_OPERATION_ACTIVE;
@@ -4750,6 +4770,7 @@ CK_RV SoftHSM::AsymSignInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechan
 	// Get the session
 	SessionRef session = handleManager->getSession(hSession);
 	if (session == NULL) return CKR_SESSION_HANDLE_INVALID;
+	MutexLocker opLock(session->getOpMutex());
 
 	// Check if we have another operation
 	if (session->getOpType() != SESSION_OP_NONE) return CKR_OPERATION_ACTIVE;
@@ -5751,6 +5772,7 @@ CK_RV SoftHSM::C_Sign(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pData, CK_ULONG ul
 	// Get the session
 	SessionRef session = handleManager->getSession(hSession);
 	if (session == NULL) return CKR_SESSION_HANDLE_INVALID;
+	MutexLocker opLock(session->getOpMutex());
 
 	// Check if we are doing the correct operation
 	if (session->getOpType() != SESSION_OP_SIGN)
@@ -5829,6 +5851,7 @@ CK_RV SoftHSM::C_SignUpdate(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pPart, CK_UL
 	// Get the session
 	SessionRef session = handleManager->getSession(hSession);
 	if (session == NULL) return CKR_SESSION_HANDLE_INVALID;
+	MutexLocker opLock(session->getOpMutex());
 
 	// Check if we are doing the correct operation
 	if (session->getOpType() != SESSION_OP_SIGN)
@@ -5952,6 +5975,7 @@ CK_RV SoftHSM::C_SignFinal(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pSignature, C
 	// Get the session
 	SessionRef session = handleManager->getSession(hSession);
 	if (session == NULL) return CKR_SESSION_HANDLE_INVALID;
+	MutexLocker opLock(session->getOpMutex());
 
 	// Check if we are doing the correct operation
 	if (session->getOpType() != SESSION_OP_SIGN)
@@ -5978,6 +6002,7 @@ CK_RV SoftHSM::C_SignRecoverInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR /*
 	// Get the session
 	SessionRef session = handleManager->getSession(hSession);
 	if (session == NULL) return CKR_SESSION_HANDLE_INVALID;
+	MutexLocker opLock(session->getOpMutex());
 
 	// Check if we have another operation
 	if (session->getOpType() != SESSION_OP_NONE) return CKR_OPERATION_ACTIVE;
@@ -6007,6 +6032,7 @@ CK_RV SoftHSM::MacVerifyInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMecha
 	// Get the session
 	SessionRef session = handleManager->getSession(hSession);
 	if (session == NULL) return CKR_SESSION_HANDLE_INVALID;
+	MutexLocker opLock(session->getOpMutex());
 
 	// Check if we have another operation
 	if (session->getOpType() != SESSION_OP_NONE) return CKR_OPERATION_ACTIVE;
@@ -6188,6 +6214,7 @@ CK_RV SoftHSM::AsymVerifyInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMech
 	// Get the session
 	SessionRef session = handleManager->getSession(hSession);
 	if (session == NULL) return CKR_SESSION_HANDLE_INVALID;
+	MutexLocker opLock(session->getOpMutex());
 
 	// Check if we have another operation
 	if (session->getOpType() != SESSION_OP_NONE) return CKR_OPERATION_ACTIVE;
@@ -7114,6 +7141,7 @@ CK_RV SoftHSM::C_Verify(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pData, CK_ULONG 
 	// Get the session
 	SessionRef session = handleManager->getSession(hSession);
 	if (session == NULL) return CKR_SESSION_HANDLE_INVALID;
+	MutexLocker opLock(session->getOpMutex());
 
 	// Check if we are doing the correct operation
 	if (session->getOpType() != SESSION_OP_VERIFY)
@@ -7187,6 +7215,7 @@ CK_RV SoftHSM::C_VerifyUpdate(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pPart, CK_
 	// Get the session
 	SessionRef session = handleManager->getSession(hSession);
 	if (session == NULL) return CKR_SESSION_HANDLE_INVALID;
+	MutexLocker opLock(session->getOpMutex());
 
 	// Check if we are doing the correct operation
 	if (session->getOpType() != SESSION_OP_VERIFY)
@@ -7280,6 +7309,7 @@ CK_RV SoftHSM::C_VerifyFinal(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pSignature,
 	// Get the session
 	SessionRef session = handleManager->getSession(hSession);
 	if (session == NULL) return CKR_SESSION_HANDLE_INVALID;
+	MutexLocker opLock(session->getOpMutex());
 
 	// Check if we are doing the correct operation
 	if (session->getOpType() != SESSION_OP_VERIFY)
@@ -7306,6 +7336,7 @@ CK_RV SoftHSM::C_VerifyRecoverInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR 
 	// Get the session
 	SessionRef session = handleManager->getSession(hSession);
 	if (session == NULL) return CKR_SESSION_HANDLE_INVALID;
+	MutexLocker opLock(session->getOpMutex());
 
 	// Check if we have another operation
 	if (session->getOpType() != SESSION_OP_NONE) return CKR_OPERATION_ACTIVE;
@@ -8056,7 +8087,7 @@ CK_RV SoftHSM::WrapKeyAsym
 			cipher->recyclePublicKey(publicKey);
 			CryptoFactory::i()->recycleAsymmetricAlgorithm(cipher);
 			return rv;
-		}	
+		}
 		if (keydata.size() > modulus_length - 2 - (2 * hashLen))
 		{
 			delete rsaOaepMechanismParam;
@@ -8713,7 +8744,7 @@ CK_RV SoftHSM::UnwrapKeyAsym
 			CryptoFactory::i()->recycleAsymmetricAlgorithm(cipher);
 			return CKR_MECHANISM_INVALID;
 	}
-	
+
 	if (pMechanism->mechanism == CKM_RSA_PKCS_OAEP)
 	{
 		RSAOaepMechanismParam* rsaOaepMechanismParam = new RSAOaepMechanismParam;
@@ -10573,7 +10604,7 @@ CK_RV SoftHSM::generateChaCha20
 	*phKey = CK_INVALID_HANDLE;
 
 	// Get the session
-	Session* session = (Session*)handleManager->getSession(hSession);
+	SessionRef session = handleManager->getSession(hSession);
 	if (session == NULL)
 		return CKR_SESSION_HANDLE_INVALID;
 
@@ -16236,7 +16267,7 @@ CK_RV SoftHSM::MechParamCheckRSAPKCSOAEP(CK_MECHANISM_PTR pMechanism)
 		return CKR_ARGUMENTS_BAD;
 	}
 	CK_RSA_PKCS_OAEP_PARAMS_PTR params = (CK_RSA_PKCS_OAEP_PARAMS_PTR)pMechanism->pParameter;
-	
+
 	if (params->source != CKZ_DATA_SPECIFIED)
 	{
 		ERROR_MSG("source must be CKZ_DATA_SPECIFIED");
@@ -16297,12 +16328,12 @@ CK_RV SoftHSM::BuildRSAOAEPParam(const CK_RSA_PKCS_OAEP_PARAMS *params,
 	{
 		ERROR_MSG("parameters is NULL for RSA OAEP encryption");
 	    return CKR_ARGUMENTS_BAD;
-	}  
+	}
 	if (params->source != CKZ_DATA_SPECIFIED)
 	{
 		ERROR_MSG("source must be CKZ_DATA_SPECIFIED");
 		return CKR_ARGUMENTS_BAD;
-	}  
+	}
 	if ((params->pSourceData == NULL) && (params->ulSourceDataLen != 0))
 	{
 		ERROR_MSG("pSourceData is NULL");
@@ -16394,7 +16425,7 @@ CK_RV SoftHSM::BuildRSAOAEPParam(const CK_RSA_PKCS_OAEP_PARAMS *params,
 	}
 	// copy label data to mechanismParam
 	mechanismParam->label = ByteString(reinterpret_cast<const unsigned char*>(params->pSourceData),params->ulSourceDataLen);
-	
+
 	return CKR_OK;
 }
 

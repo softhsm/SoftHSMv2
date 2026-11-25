@@ -289,7 +289,7 @@ void SessionManagerTests::testPrivateOperation()
 	Token* token = slot->getToken();
 	CK_SESSION_HANDLE hSession;
 	CPPUNIT_ASSERT(sessionManager.openSession(slot, CKF_SERIAL_SESSION, NULL_PTR, NULL_PTR, &hSession) == CKR_OK);
-	Session* session = sessionManager.getSession(hSession);
+	SessionRef session = sessionManager.getSession(hSession);
 	CPPUNIT_ASSERT(session != NULL);
 
 	// An operation without a private object survives a logout
