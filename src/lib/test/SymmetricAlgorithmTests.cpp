@@ -1204,11 +1204,88 @@ void SymmetricAlgorithmTests::aesWrapUnwrapGeneric(CK_MECHANISM_TYPE mechanismTy
 	CPPUNIT_ASSERT(rv == CKR_OK);
 	CPPUNIT_ASSERT(hNew != CK_INVALID_HANDLE);
 
+	// The unwrapped key carries the length of the recovered value (issue #628)
+	CK_ULONG unwrappedValueLen = 0UL;
+	CK_ATTRIBUTE lenAttrib[] = {
+		{ CKA_VALUE_LEN, &unwrappedValueLen, sizeof(unwrappedValueLen) }
+	};
+	rv = CRYPTOKI_F_PTR( C_GetAttributeValue(hSession, hNew, lenAttrib, sizeof(lenAttrib)/sizeof(CK_ATTRIBUTE)) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	CPPUNIT_ASSERT(unwrappedValueLen == keyLen);
+
 	free(wrappedPtr);
 	wrappedPtr = NULL_PTR;
 	rv = CRYPTOKI_F_PTR( C_DestroyObject(hSession, hSecret) );
 	CPPUNIT_ASSERT(rv == CKR_OK);
+	rv = CRYPTOKI_F_PTR( C_DestroyObject(hSession, hNew) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
 }
+
+#ifndef WITH_FIPS
+// A Triple DES key has no CKA_VALUE_LEN: unwrapping one recovers its value and leaves the
+// attribute absent (issue #628)
+void SymmetricAlgorithmTests::aesWrapUnwrapDes3(CK_MECHANISM_TYPE mechanismType, CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hKey)
+{
+	CK_MECHANISM mechanism = { mechanismType, NULL_PTR, 0 };
+	CK_BBOOL bFalse = CK_FALSE;
+	CK_BBOOL bTrue = CK_TRUE;
+	CK_OBJECT_CLASS secretClass = CKO_SECRET_KEY;
+	CK_KEY_TYPE keyType = CKK_DES3;
+	CK_BYTE keyPtr[24];
+	CK_RV rv;
+
+	rv = CRYPTOKI_F_PTR( C_GenerateRandom(hSession, keyPtr, sizeof(keyPtr)) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	CK_ATTRIBUTE attribs[] = {
+		{ CKA_CLASS, &secretClass, sizeof(secretClass) },
+		{ CKA_KEY_TYPE, &keyType, sizeof(keyType) },
+		{ CKA_TOKEN, &bFalse, sizeof(bFalse) },
+		{ CKA_EXTRACTABLE, &bTrue, sizeof(bTrue) },
+		{ CKA_VALUE, keyPtr, sizeof(keyPtr) }
+	};
+	CK_OBJECT_HANDLE hSecret = CK_INVALID_HANDLE;
+	rv = CRYPTOKI_F_PTR( C_CreateObject(hSession, attribs, sizeof(attribs)/sizeof(CK_ATTRIBUTE), &hSecret) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	CK_BYTE wrapped[sizeof(keyPtr) + 16];
+	CK_ULONG wrappedLen = sizeof(wrapped);
+	rv = CRYPTOKI_F_PTR( C_WrapKey(hSession, &mechanism, hKey, hSecret, wrapped, &wrappedLen) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	CK_ATTRIBUTE nattribs[] = {
+		{ CKA_CLASS, &secretClass, sizeof(secretClass) },
+		{ CKA_KEY_TYPE, &keyType, sizeof(keyType) },
+		{ CKA_TOKEN, &bFalse, sizeof(bFalse) },
+		{ CKA_SENSITIVE, &bFalse, sizeof(bFalse) },
+		{ CKA_EXTRACTABLE, &bTrue, sizeof(bTrue) }
+	};
+	CK_OBJECT_HANDLE hNew = CK_INVALID_HANDLE;
+	rv = CRYPTOKI_F_PTR( C_UnwrapKey(hSession, &mechanism, hKey, wrapped, wrappedLen, nattribs, sizeof(nattribs)/sizeof(CK_ATTRIBUTE), &hNew) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	CK_BYTE valuePtr[sizeof(keyPtr)];
+	CK_ATTRIBUTE valueAttrib[] = {
+		{ CKA_VALUE, valuePtr, sizeof(valuePtr) }
+	};
+	rv = CRYPTOKI_F_PTR( C_GetAttributeValue(hSession, hNew, valueAttrib, 1) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	CPPUNIT_ASSERT(valueAttrib[0].ulValueLen == sizeof(keyPtr));
+	CPPUNIT_ASSERT(memcmp(valuePtr, keyPtr, sizeof(keyPtr)) == 0);
+
+	CK_ULONG valueLen = 0UL;
+	CK_ATTRIBUTE lenAttrib[] = {
+		{ CKA_VALUE_LEN, &valueLen, sizeof(valueLen) }
+	};
+	rv = CRYPTOKI_F_PTR( C_GetAttributeValue(hSession, hNew, lenAttrib, 1) );
+	CPPUNIT_ASSERT(rv == CKR_ATTRIBUTE_TYPE_INVALID);
+
+	rv = CRYPTOKI_F_PTR( C_DestroyObject(hSession, hSecret) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	rv = CRYPTOKI_F_PTR( C_DestroyObject(hSession, hNew) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+}
+#endif
 
 void SymmetricAlgorithmTests::aesWrapUnwrapNonModifiableGeneric(CK_MECHANISM_TYPE mechanismType, CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hKey)
 {
@@ -1753,6 +1830,75 @@ void SymmetricAlgorithmTests::testAesEncryptDecrypt()
 	encryptDecrypt({CKM_AES_GCM,&gcmParamsWithoutAAD,sizeof(gcmParamsWithoutAAD)},blockSize,hSessionRO,hKey,blockSize*NR_OF_BLOCKS_IN_TEST-1);
 	encryptDecrypt({CKM_AES_GCM,&gcmParamsWithoutAAD,sizeof(gcmParamsWithoutAAD)},blockSize,hSessionRO,hKey,blockSize*NR_OF_BLOCKS_IN_TEST+1);
 	encryptDecrypt({CKM_AES_GCM,&gcmParamsWithoutAAD,sizeof(gcmParamsWithoutAAD)},blockSize,hSessionRO,hKey,blockSize*NR_OF_BLOCKS_IN_TEST);
+
+	// IV lengths other than 12 bytes are valid (1 to 256 bytes per PKCS#11)
+	CK_BYTE gcmIvOther[256];
+	memset(gcmIvOther, 0xA5, sizeof(gcmIvOther));
+	const CK_ULONG gcmIvLens[] = { 1, 8, 16, 256 };
+	for (size_t i = 0; i < sizeof(gcmIvLens)/sizeof(gcmIvLens[0]); i++)
+	{
+		CK_GCM_PARAMS gcmParamsOtherIv =
+		{
+			&gcmIvOther[0],
+			gcmIvLens[i],
+			gcmIvLens[i]*8,
+			&gcmAAD[0],
+			sizeof(gcmAAD),
+			16*8
+		};
+		encryptDecrypt({CKM_AES_GCM,&gcmParamsOtherIv,sizeof(gcmParamsOtherIv)},blockSize,hSessionRO,hKey,blockSize*NR_OF_BLOCKS_IN_TEST);
+	}
+
+	// GCM without an IV is invalid (issue #844) and must be rejected, not crash
+	CK_GCM_PARAMS gcmParamsZeroIvLen =
+	{
+		&gcmIV[0],
+		0,
+		0,
+		NULL_PTR,
+		0,
+		16*8
+	};
+	CK_GCM_PARAMS gcmParamsNullIv =
+	{
+		NULL_PTR,
+		sizeof(gcmIV),
+		sizeof(gcmIV)*8,
+		NULL_PTR,
+		0,
+		16*8
+	};
+	CK_GCM_PARAMS gcmParamsNullAad =
+	{
+		&gcmIV[0],
+		sizeof(gcmIV),
+		sizeof(gcmIV)*8,
+		NULL_PTR,
+		sizeof(gcmAAD),
+		16*8
+	};
+	CK_BYTE gcmLongIV[1] = {0};
+	CK_GCM_PARAMS gcmParamsLongIv =
+	{
+		&gcmLongIV[0],
+		static_cast<CK_ULONG>(0x100000001ULL),
+		0,
+		NULL_PTR,
+		0,
+		16*8
+	};
+	CK_GCM_PARAMS* badGcmParams[] = { &gcmParamsZeroIvLen, &gcmParamsNullIv, &gcmParamsNullAad, NULL_PTR };
+	size_t badGcmParamsCount = 3;
+	if (sizeof(CK_ULONG) > 4)
+		badGcmParams[badGcmParamsCount++] = &gcmParamsLongIv;
+	for (size_t i = 0; i < badGcmParamsCount; i++)
+	{
+		CK_MECHANISM badMech = { CKM_AES_GCM, badGcmParams[i], sizeof(CK_GCM_PARAMS) };
+		rv = CRYPTOKI_F_PTR( C_EncryptInit(hSessionRO, &badMech, hKey) );
+		CPPUNIT_ASSERT_EQUAL(CKR_MECHANISM_PARAM_INVALID, rv);
+		rv = CRYPTOKI_F_PTR( C_DecryptInit(hSessionRO, &badMech, hKey) );
+		CPPUNIT_ASSERT_EQUAL(CKR_MECHANISM_PARAM_INVALID, rv);
+	}
 }
 
 
@@ -2137,6 +2283,9 @@ void SymmetricAlgorithmTests::testAesWrapUnwrap()
 	aesWrapUnwrapGeneric(CKM_AES_KEY_WRAP, hSession, hKey);
 	aesWrapUnwrapGeneric(CKM_AES_CBC_PAD, hSession, hKey);
 	aesWrapUnwrapGeneric(CKM_AES_CBC, hSession, hKey);
+#ifndef WITH_FIPS
+	aesWrapUnwrapDes3(CKM_AES_KEY_WRAP, hSession, hKey);
+#endif
 	aesWrapUnwrapNonModifiableGeneric(CKM_AES_KEY_WRAP, hSession, hKey);
     aesWrapUnwrapNonModifiableGeneric(CKM_AES_CBC_PAD, hSession, hKey);
     aesWrapUnwrapNonModifiableGeneric(CKM_AES_CBC, hSession, hKey);
@@ -2287,6 +2436,50 @@ void SymmetricAlgorithmTests::testDesWrapUnwrap()
 	{
 		unwrapKnownKey(hSession, wrapped);
 	}	
+}
+
+/** Unwrapping an empty blob with a padded mechanism must fail cleanly instead of reading before the buffer. */
+void SymmetricAlgorithmTests::testAesUnwrapEmptyCbcPad()
+{
+	CK_RV rv;
+	CK_SESSION_HANDLE hSession;
+	CK_OBJECT_HANDLE hKey = CK_INVALID_HANDLE;
+	CK_OBJECT_HANDLE hUnwrapped = CK_INVALID_HANDLE;
+
+	// Just make sure that we finalize any previous tests
+	CRYPTOKI_F_PTR( C_Finalize(NULL_PTR) );
+
+	// Initialize the library and start the test.
+	rv = CRYPTOKI_F_PTR( C_Initialize(NULL_PTR) );
+	CPPUNIT_ASSERT_EQUAL(CKR_OK, rv);
+
+	// Open read-write session
+	rv = CRYPTOKI_F_PTR( C_OpenSession(m_initializedTokenSlotID, CKF_SERIAL_SESSION | CKF_RW_SESSION, NULL_PTR, NULL_PTR, &hSession) );
+	CPPUNIT_ASSERT_EQUAL(CKR_OK, rv);
+
+	// Login USER into the sessions so we can create a private objects
+	rv = CRYPTOKI_F_PTR( C_Login(hSession, CKU_USER, m_userPin1, m_userPin1Length) );
+	CPPUNIT_ASSERT_EQUAL(CKR_OK, rv);
+
+	rv = generateAesKey(hSession, IN_SESSION, IS_PUBLIC, hKey);
+	CPPUNIT_ASSERT_EQUAL(CKR_OK, rv);
+
+	CK_BYTE iv[16] = { 0 };
+	CK_MECHANISM mechanism = { CKM_AES_CBC_PAD, iv, sizeof(iv) };
+	CK_OBJECT_CLASS keyClass = CKO_SECRET_KEY;
+	CK_KEY_TYPE keyType = CKK_AES;
+	CK_ATTRIBUTE keyAttribs[] = {
+		{ CKA_CLASS, &keyClass, sizeof(keyClass) },
+		{ CKA_KEY_TYPE, &keyType, sizeof(keyType) }
+	};
+	CK_BYTE empty = 0;
+
+	rv = CRYPTOKI_F_PTR( C_UnwrapKey(hSession, &mechanism, hKey, &empty, 0, keyAttribs, 2, &hUnwrapped) );
+	CPPUNIT_ASSERT(rv != CKR_OK);
+
+	// The library is still usable afterwards
+	rv = CRYPTOKI_F_PTR( C_DestroyObject(hSession, hKey) );
+	CPPUNIT_ASSERT_EQUAL(CKR_OK, rv);
 }
 
 void SymmetricAlgorithmTests::testNullTemplate()

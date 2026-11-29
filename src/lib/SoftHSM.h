@@ -201,11 +201,30 @@ private:
 	// Constructor
 	SoftHSM();
 
-	// The one-and-only instance
+	// The one-and-only instance.
+	//
+	// Smart pointers must not be used directly as class-level
+	// static storage: their destructor runs as part of the C++
+	// runtime's ordinary static-object teardown at process exit, an
+	// indeterminate time relative to unrelated code's own cleanup
+	// (see the "Static and Global Variables" section of the Google
+	// C++ Style Guide, which explicitly recommends "a pointer that
+	// is never freed" for exactly this situation). Concretely here:
+	// a PKCS#11 caller (e.g. a provider) may still be closing its
+	// own open sessions via C_CloseSession() when this destructor
+	// fires, and would then be operating on an already-destroyed
+	// singleton.
+	//
+	// The smart pointer itself is therefore heap-allocated once and
+	// deliberately never freed - the same "leaky singleton" idiom
+	// used by e.g. Drake's never_destroyed<T> - while still using it
+	// (not a raw pointer) to own and manage the SoftHSM object's own
+	// lifetime, which is destroyed exactly once, only via the
+	// explicit C_Finalize()/reset() path below.
 #ifdef HAVE_CXX11
-	static std::unique_ptr<SoftHSM> instance;
+	static std::unique_ptr<SoftHSM>* instance;
 #else
-	static std::auto_ptr<SoftHSM> instance;
+	static std::auto_ptr<SoftHSM>* instance;
 #endif
 
 	// Is the SoftHSM PKCS #11 library initialised?
@@ -405,9 +424,47 @@ private:
 		CK_BBOOL isOnToken,
 		CK_BBOOL isPrivate
 	);
+#if defined(WITH_ML_DSA) || defined(WITH_ML_KEM) || defined(WITH_SLH_DSA)
+	CK_RV storePQCKeyPair
+	(
+		CK_SESSION_HANDLE hSession,
+		Token* token,
+		CK_KEY_TYPE keyType,
+		CK_MECHANISM_TYPE keyGenMechanism,
+		CK_ULONG parameterSet,
+		const ByteString& publicValue,
+		const ByteString& privateValue,
+		const ByteString* privateSeed,
+		CK_ATTRIBUTE_PTR pPublicKeyTemplate,
+		CK_ULONG ulPublicKeyAttributeCount,
+		CK_ATTRIBUTE_PTR pPrivateKeyTemplate,
+		CK_ULONG ulPrivateKeyAttributeCount,
+		CK_OBJECT_HANDLE_PTR phPublicKey,
+		CK_OBJECT_HANDLE_PTR phPrivateKey,
+		CK_BBOOL isPublicKeyOnToken,
+		CK_BBOOL isPublicKeyPrivate,
+		CK_BBOOL isPrivateKeyOnToken,
+		CK_BBOOL isPrivateKeyPrivate
+	);
+#endif
 #ifdef WITH_ML_DSA
 	CK_RV generateMLDSA
 	(
+		CK_SESSION_HANDLE hSession,
+		CK_ATTRIBUTE_PTR pPublicKeyTemplate,
+		CK_ULONG ulPublicKeyAttributeCount,
+		CK_ATTRIBUTE_PTR pPrivateKeyTemplate,
+		CK_ULONG ulPrivateKeyAttributeCount,
+		CK_OBJECT_HANDLE_PTR phPublicKey,
+		CK_OBJECT_HANDLE_PTR phPrivateKey,
+		CK_BBOOL isPublicKeyOnToken,
+		CK_BBOOL isPublicKeyPrivate,
+		CK_BBOOL isPrivateKeyOnToken,
+		CK_BBOOL isPrivateKeyPrivate
+	);
+#endif
+#ifdef WITH_SLH_DSA
+	CK_RV generateSLHDSA(
 		CK_SESSION_HANDLE hSession,
 		CK_ATTRIBUTE_PTR pPublicKeyTemplate,
 		CK_ULONG ulPublicKeyAttributeCount,

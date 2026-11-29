@@ -50,6 +50,7 @@ class SymmetricAlgorithmTests : public TestsBase
 #ifdef HAVE_AES_KEY_WRAP
 	CPPUNIT_TEST(testAesWrapUnwrap);
 #endif
+	CPPUNIT_TEST(testAesUnwrapEmptyCbcPad);
 	CPPUNIT_TEST(testNullTemplate);
 	CPPUNIT_TEST(testNonModifiableDesKeyGeneration);
 	// TODO: check CKA_CHECK_VALUE error
@@ -69,6 +70,7 @@ public:
 	void testChaCha20KeyAndParamValidation();
 	void testDesEncryptDecrypt();
 	void testAesWrapUnwrap();
+	void testAesUnwrapEmptyCbcPad();
 	void testDesWrapUnwrap();
 	void testNullTemplate();
 	void testNonModifiableDesKeyGeneration();
@@ -95,6 +97,9 @@ protected:
 			size_t messageSize,
 			bool isSizeOK=true);
 	void aesWrapUnwrapGeneric(CK_MECHANISM_TYPE mechanismType, CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hKey);
+#ifndef WITH_FIPS
+	void aesWrapUnwrapDes3(CK_MECHANISM_TYPE mechanismType, CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hKey);
+#endif
 	void aesWrapUnwrapNonModifiableGeneric(CK_MECHANISM_TYPE mechanismType, CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hKey);
 	void aesWrapUnwrapRsa(CK_MECHANISM_TYPE mechanismType, CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hKey);
 	void desWrapUnwrapRsa(CK_MECHANISM_TYPE mechanismType, CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hKey);

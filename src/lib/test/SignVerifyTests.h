@@ -37,6 +37,9 @@
 #include "config.h"
 #include "TestsBase.h"
 #include <cppunit/extensions/HelperMacros.h>
+#ifdef WITH_OPENSSL
+	#include <openssl/opensslv.h>
+#endif
 
 class SignVerifyTests : public TestsBase
 {
@@ -47,13 +50,28 @@ class SignVerifyTests : public TestsBase
 #endif
 #ifdef WITH_EDDSA
 	CPPUNIT_TEST_PARAMETERIZED(testEdSignVerify, {"Ed25519", "Ed448"});
+	CPPUNIT_TEST_PARAMETERIZED(testEdSignVerifyWithContext, {"Ed25519", "Ed448"});
+	CPPUNIT_TEST_PARAMETERIZED(testEdSignVerifyWithContextPreHashed, {"Ed25519", "Ed448"});
+	CPPUNIT_TEST_PARAMETERIZED(testEdSignVerifyMismatchedParams, {"Ed25519", "Ed448"});
+	CPPUNIT_TEST(testEdSignVerifyInvalidParams);
 #endif
 	CPPUNIT_TEST(testMacSignVerify);
 #ifdef WITH_ML_DSA
 	CPPUNIT_TEST_PARAMETERIZED(testMLDSASignVerify, {CKP_ML_DSA_44, CKP_ML_DSA_65, CKP_ML_DSA_87});
+	CPPUNIT_TEST(testMLDSAImportLengths);
+#endif
+#ifdef WITH_SLH_DSA
+	CPPUNIT_TEST(testSLHDSAImportLengths);
+	CPPUNIT_TEST(testSLHDSAParameterSets);
+	CPPUNIT_TEST(testSLHDSAInvalidWrappedKey);
+#ifndef P11_SHARED_LIBRARY
+	CPPUNIT_TEST(testSLHDSAMechanismPolicy);
+#endif
+	CPPUNIT_TEST_PARAMETERIZED(testSLHDSASignVerify, {CKP_SLH_DSA_SHA2_128S, CKP_SLH_DSA_SHAKE_128F});
 #endif
 	CPPUNIT_TEST(testSignInitWrongKeyType);
 	CPPUNIT_TEST(testVerifyInitWrongKeyType);
+	CPPUNIT_TEST(testRsaRawDataTooLong);
 	CPPUNIT_TEST_SUITE_END();
 
 public:
@@ -63,15 +81,33 @@ public:
 #endif
 #ifdef WITH_EDDSA
 	void testEdSignVerify(const char* curve);
+	void testEdSignVerifyWithContext(const char* curve);
+	void testEdSignVerifyWithContextPreHashed(const char* curve);
+	void testEdSignVerifyMismatchedParams(const char* curve);
+	void testEdSignVerifyInvalidParams();
 #endif
 	void testMacSignVerify();
 #ifdef WITH_ML_DSA
 	void testMLDSASignVerify(CK_ULONG parameterSet);
+	void testMLDSAImportLengths();
+#endif
+#ifdef WITH_SLH_DSA
+	void testSLHDSASignVerify(CK_ULONG parameterSet);
+	void testSLHDSAImportLengths();
+	void testSLHDSAParameterSets();
+	void testSLHDSAInvalidWrappedKey();
+#ifndef P11_SHARED_LIBRARY
+	void testSLHDSAMechanismPolicy();
+#endif
 #endif
 	void testSignInitWrongKeyType();
 	void testVerifyInitWrongKeyType();
+	void testRsaRawDataTooLong();
 
 protected:
+#ifdef WITH_SLH_DSA
+	void verifySLHDSAContexts(CK_SESSION_HANDLE session, CK_OBJECT_HANDLE publicKey, CK_BYTE_PTR data, CK_ULONG dataLen, CK_BYTE_PTR signature, CK_ULONG signatureLen, CK_SIGN_ADDITIONAL_CONTEXT* context, bool multipart);
+#endif
 	CK_RV generateRSA(CK_SESSION_HANDLE hSession, CK_BBOOL bTokenPuk, CK_BBOOL bPrivatePuk, CK_BBOOL bTokenPrk, CK_BBOOL bPrivatePrk, CK_OBJECT_HANDLE &hPuk, CK_OBJECT_HANDLE &hPrk);
 #ifdef WITH_ECC
 	CK_RV generateEC(const char* curve, CK_SESSION_HANDLE hSession, CK_BBOOL bTokenPuk, CK_BBOOL bPrivatePuk, CK_BBOOL bTokenPrk, CK_BBOOL bPrivatePrk, CK_OBJECT_HANDLE &hPuk, CK_OBJECT_HANDLE &hPrk);
@@ -82,8 +118,15 @@ protected:
 #ifdef WITH_ML_DSA
 	CK_RV generateMLDSA(CK_ULONG parameterSet, CK_SESSION_HANDLE hSession, CK_BBOOL bTokenPuk, CK_BBOOL bPrivatePuk, CK_BBOOL bTokenPrk, CK_BBOOL bPrivatePrk, CK_OBJECT_HANDLE &hPuk, CK_OBJECT_HANDLE &hPrk);
 #endif
+#ifdef WITH_SLH_DSA
+	CK_RV generateSLHDSA(CK_ULONG parameterSet, CK_SESSION_HANDLE hSession, CK_BBOOL bTokenPuk, CK_BBOOL bPrivatePuk, CK_BBOOL bTokenPrk, CK_BBOOL bPrivatePrk, CK_OBJECT_HANDLE &hPuk, CK_OBJECT_HANDLE &hPrk);
+#endif
 	void signVerifySingle(CK_MECHANISM_TYPE mechanismType, CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hPublicKey, CK_OBJECT_HANDLE hPrivateKey, CK_VOID_PTR param = NULL_PTR, CK_ULONG paramLen = 0);
 	void signVerifySingleData(size_t dataSize, CK_MECHANISM_TYPE mechanismType, CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hPublicKey, CK_OBJECT_HANDLE hPrivateKey, CK_VOID_PTR param = NULL_PTR, CK_ULONG paramLen = 0);
+	void signVerifySingleData(CK_BYTE_PTR data, size_t dataSize, CK_MECHANISM_TYPE mechanismType, CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hPublicKey, CK_OBJECT_HANDLE hPrivateKey, CK_VOID_PTR param = NULL_PTR, CK_ULONG paramLen = 0);
+#ifdef WITH_EDDSA
+	void signVerifyMismatchedParams(CK_BYTE_PTR data, size_t dataSize, CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hPublicKey, CK_OBJECT_HANDLE hPrivateKey, CK_VOID_PTR signParam, CK_ULONG signParamLen, CK_VOID_PTR verifyParam, CK_ULONG verifyParamLen);
+#endif
 	void signVerifyMulti(CK_MECHANISM_TYPE mechanismType, CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hPublicKey, CK_OBJECT_HANDLE hPrivateKey, CK_VOID_PTR param = NULL_PTR, CK_ULONG paramLen = 0);
 	CK_RV generateKey(CK_SESSION_HANDLE hSession, CK_KEY_TYPE keyType, CK_BBOOL bToken, CK_BBOOL bPrivate, CK_OBJECT_HANDLE &hKey);
 	CK_RV generateDes2Key(CK_SESSION_HANDLE hSession, CK_BBOOL bToken, CK_BBOOL bPrivate, CK_OBJECT_HANDLE &hKey);

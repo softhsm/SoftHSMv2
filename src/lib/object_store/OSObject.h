@@ -71,7 +71,8 @@ public:
 	virtual unsigned long getUnsignedLongValue(CK_ATTRIBUTE_TYPE type, unsigned long val) = 0;
 	virtual ByteString getByteStringValue(CK_ATTRIBUTE_TYPE type) = 0;
 
-	// Retrieve the next attribute type
+	// Retrieve the next attribute type; CKA_CLASS (= 0) when there are no more
+	// attributes, CK_UNAVAILABLE_INFORMATION when enumeration failed
 	virtual CK_ATTRIBUTE_TYPE nextAttributeType(CK_ATTRIBUTE_TYPE type) = 0;
 
 	// Set the specified attribute
@@ -108,6 +109,51 @@ public:
 	virtual bool destroyObject() = 0;
 private:
 	std::atomic<int> refCount;
+};
+
+// Owning reference that keeps the object alive while it is in use
+class OSObjectRef
+{
+public:
+	OSObjectRef() : object(NULL) {}
+
+	explicit OSObjectRef(OSObject* inObject) : object(inObject)
+	{
+		if (object != NULL) object->acquire();
+	}
+
+	OSObjectRef(const OSObjectRef& other) : object(other.object)
+	{
+		if (object != NULL) object->acquire();
+	}
+
+	OSObjectRef(OSObjectRef&& other) noexcept : object(other.object)
+	{
+		other.object = NULL;
+	}
+
+	~OSObjectRef()
+	{
+		if (object != NULL) object->release();
+	}
+
+	OSObjectRef& operator=(OSObjectRef other) noexcept
+	{
+		OSObject* tmp = object;
+		object = other.object;
+		other.object = tmp;
+		return *this;
+	}
+
+	OSObject* get() const { return object; }
+	OSObject* operator->() const { return object; }
+
+	// A temporary must not convert as the pointer would be left dangling
+	operator OSObject*() const & { return object; }
+	operator OSObject*() const && = delete;
+
+private:
+	OSObject* object;
 };
 
 #endif // !_SOFTHSM_V2_OSOBJECT_H

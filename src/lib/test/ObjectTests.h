@@ -42,8 +42,13 @@ class ObjectTests : public TestsBase
 {
 	CPPUNIT_TEST_SUITE(ObjectTests);
 	CPPUNIT_TEST(testCreateObject);
+	CPPUNIT_TEST(testFailedCreateObjectCleanup);
 	CPPUNIT_TEST(testCopyObject);
+	CPPUNIT_TEST(testCopyPrivateKey);
 	CPPUNIT_TEST(testDestroyObject);
+#if !defined(_WIN32) && !defined(P11_SHARED_LIBRARY)
+	CPPUNIT_TEST(testDestroyObjectFailure);
+#endif
 	CPPUNIT_TEST(testGetObjectSize);
 	CPPUNIT_TEST(testGetAttributeValue);
 	CPPUNIT_TEST(testSetAttributeValue);
@@ -60,13 +65,19 @@ class ObjectTests : public TestsBase
 	CPPUNIT_TEST(testAllowedMechanisms);
 	CPPUNIT_TEST(testReAuthentication);
 	CPPUNIT_TEST(testTemplateAttribute);
+	CPPUNIT_TEST(testNestedTemplateNullValue);
 	CPPUNIT_TEST(testCreateSecretKey);
 	CPPUNIT_TEST_SUITE_END();
 
 public:
 	void testCreateObject();
+	void testFailedCreateObjectCleanup();
 	void testCopyObject();
+	void testCopyPrivateKey();
 	void testDestroyObject();
+#if !defined(_WIN32) && !defined(P11_SHARED_LIBRARY)
+	void testDestroyObjectFailure();
+#endif
 	void testGetObjectSize();
 	void testGetAttributeValue();
 	void testSetAttributeValue();
@@ -83,6 +94,7 @@ public:
 	void testReAuthentication();
 	void testAllowedMechanisms();
 	void testTemplateAttribute();
+	void testNestedTemplateNullValue();
 	void testCreateSecretKey();
 
 protected:

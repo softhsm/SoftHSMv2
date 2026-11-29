@@ -68,6 +68,9 @@
 #ifdef WITH_ML_DSA
 #include "OSSLMLDSA.h"
 #endif
+#ifdef WITH_SLH_DSA
+#include "OSSLSLHDSA.h"
+#endif
 #ifdef WITH_ML_KEM
 #include "OSSLMLKEM.h"
 #endif
@@ -301,18 +304,18 @@ OSSLCryptoFactory::~OSSLCryptoFactory()
 // Return the one-and-only instance
 OSSLCryptoFactory* OSSLCryptoFactory::i()
 {
-	if (!instance.get())
+	if (!instance->get())
 	{
-		instance.reset(new OSSLCryptoFactory());
+		instance->reset(new OSSLCryptoFactory());
 	}
 
-	return instance.get();
+	return instance->get();
 }
 
 // This will destroy the one-and-only instance.
 void OSSLCryptoFactory::reset()
 {
-	instance.reset();
+	instance->reset();
 }
 
 #ifdef WITH_FIPS
@@ -344,6 +347,7 @@ SymmetricAlgorithm* OSSLCryptoFactory::getSymmetricAlgorithm(SymAlgo::Type algor
 }
 
 // Create a concrete instance of an asymmetric algorithm
+/** Allocate the OpenSSL implementation for the requested supported asymmetric algorithm. */
 AsymmetricAlgorithm* OSSLCryptoFactory::getAsymmetricAlgorithm(AsymAlgo::Type algorithm)
 {
 	switch (algorithm)
@@ -371,6 +375,10 @@ AsymmetricAlgorithm* OSSLCryptoFactory::getAsymmetricAlgorithm(AsymAlgo::Type al
 #ifdef WITH_ML_DSA
 		case AsymAlgo::MLDSA:
 			return new OSSLMLDSA();
+#endif
+#ifdef WITH_SLH_DSA
+		case AsymAlgo::SLHDSA:
+			return new OSSLSLHDSA();
 #endif
 #ifdef WITH_ML_KEM
 		case AsymAlgo::MLKEM:

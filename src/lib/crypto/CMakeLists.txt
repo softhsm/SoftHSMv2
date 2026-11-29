@@ -26,6 +26,8 @@ set(SOURCES AESKey.cpp
             ECPublicKey.cpp
             EDPrivateKey.cpp
             EDPublicKey.cpp
+            EDDSAMechanismParam.cpp
+            EDDSAUtil.cpp
             GOSTPrivateKey.cpp
             GOSTPublicKey.cpp
             HashAlgorithm.cpp
@@ -35,11 +37,16 @@ set(SOURCES AESKey.cpp
             MLDSAPrivateKey.cpp
             MLDSAPublicKey.cpp
             MLDSAUtil.cpp
-            RSAMechanismParam.cpp
             MLKEMParameters.cpp
             MLKEMPrivateKey.cpp
             MLKEMPublicKey.cpp
             MLKEMUtil.cpp
+            RSAMechanismParam.cpp
+            SLHDSAMechanismParam.cpp
+            SLHDSAParameters.cpp
+            SLHDSAPrivateKey.cpp
+            SLHDSAPublicKey.cpp
+            SLHDSAUtil.cpp
             RSAParameters.cpp
             RSAPrivateKey.cpp
             RSAPublicKey.cpp
@@ -91,6 +98,10 @@ if(WITH_OPENSSL)
                         OSSLMLKEMKeyPair.cpp
                         OSSLMLKEMPrivateKey.cpp
                         OSSLMLKEMPublicKey.cpp
+                        OSSLSLHDSA.cpp
+                        OSSLSLHDSAKeyPair.cpp
+                        OSSLSLHDSAPrivateKey.cpp
+                        OSSLSLHDSAPublicKey.cpp
                         OSSLRNG.cpp
                         OSSLRSA.cpp
                         OSSLRSAKeyPair.cpp
@@ -163,14 +174,14 @@ if(WITH_BOTAN)
                         )
 endif(WITH_BOTAN)
 
-if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+if(WIN32)
 	list(APPEND INCLUDE_DIRS ${PROJECT_SOURCE_DIR}/../win32)
 ENDIF()
 
-if(WITH_BOTAN)
+if(WITH_BOTAN AND CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
 	# mute botan specific warnings
 	# https://github.com/randombit/botan/issues/486
-	list(APPEND COMPILE_OPTIONS "/wd4250;/wd4251;/wd4275;/wd4127;/wd4273") 
+	list(APPEND COMPILE_OPTIONS "/wd4250;/wd4251;/wd4275;/wd4127;/wd4273")
 endif()
 
 include_directories(${INCLUDE_DIRS})
