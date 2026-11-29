@@ -2626,15 +2626,8 @@ CK_RV SoftHSM::SymEncryptInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMech
 				DEBUG_MSG("ChaCha20-Poly1305 requires parameters");
 				return CKR_ARGUMENTS_BAD;
 			}
-#if defined(WITH_OPENSSL)
-			// The OpenSSL backend's ChaCha20-Poly1305 IV length is fixed at
-			// 96 bits; other lengths are silently truncated/over-read by EVP.
+			// Only the 96-bit (RFC 8439) nonce is supported
 			if (CK_SALSA20_CHACHA20_POLY1305_PARAMS_PTR(pMechanism->pParameter)->ulNonceBits != 96)
-#else
-			if (CK_SALSA20_CHACHA20_POLY1305_PARAMS_PTR(pMechanism->pParameter)->ulNonceBits == 0 ||
-			    CK_SALSA20_CHACHA20_POLY1305_PARAMS_PTR(pMechanism->pParameter)->ulNonceBits % 8 != 0 ||
-			    CK_SALSA20_CHACHA20_POLY1305_PARAMS_PTR(pMechanism->pParameter)->ulNonceBits > 192)
-#endif
 			{
 				DEBUG_MSG("Invalid ulNonceBits");
 				return CKR_MECHANISM_PARAM_INVALID;
@@ -3425,15 +3418,8 @@ CK_RV SoftHSM::SymDecryptInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMech
 				DEBUG_MSG("ChaCha20-Poly1305 requires parameters");
 				return CKR_ARGUMENTS_BAD;
 			}
-#if defined(WITH_OPENSSL)
-			// The OpenSSL backend's ChaCha20-Poly1305 IV length is fixed at
-			// 96 bits; other lengths are silently truncated/over-read by EVP.
+			// Only the 96-bit (RFC 8439) nonce is supported
 			if (CK_SALSA20_CHACHA20_POLY1305_PARAMS_PTR(pMechanism->pParameter)->ulNonceBits != 96)
-#else
-			if (CK_SALSA20_CHACHA20_POLY1305_PARAMS_PTR(pMechanism->pParameter)->ulNonceBits == 0 ||
-			    CK_SALSA20_CHACHA20_POLY1305_PARAMS_PTR(pMechanism->pParameter)->ulNonceBits % 8 != 0 ||
-			    CK_SALSA20_CHACHA20_POLY1305_PARAMS_PTR(pMechanism->pParameter)->ulNonceBits > 192)
-#endif
 			{
 				DEBUG_MSG("Invalid ulNonceBits");
 				return CKR_MECHANISM_PARAM_INVALID;
@@ -9945,10 +9931,25 @@ CK_RV SoftHSM::generateChaCha20
 
 	// Extract desired parameter information
 	bool checkValue = true;
+	bool hasValueLen = false;
 	for (CK_ULONG i = 0; i < ulCount; i++)
 	{
 		switch (pTemplate[i].type)
 		{
+			case CKA_VALUE_LEN:
+				if (pTemplate[i].ulValueLen != sizeof(CK_ULONG))
+				{
+					INFO_MSG("CKA_VALUE_LEN does not have the size of CK_ULONG");
+					return CKR_ATTRIBUTE_VALUE_INVALID;
+				}
+				// ChaCha20 keys are always 256 bits; CKA_VALUE_LEN is optional but must be 32 if given
+				if (*(CK_ULONG*)pTemplate[i].pValue != 32)
+				{
+					INFO_MSG("CKA_VALUE_LEN must be 32 for ChaCha20");
+					return CKR_ATTRIBUTE_VALUE_INVALID;
+				}
+				hasValueLen = true;
+				break;
 			case CKA_CHECK_VALUE:
 				if (pTemplate[i].ulValueLen > 0)
 				{
@@ -9993,6 +9994,7 @@ CK_RV SoftHSM::generateChaCha20
 	const CK_ULONG maxAttribs = 32;
 	CK_OBJECT_CLASS objClass = CKO_SECRET_KEY;
 	CK_KEY_TYPE keyType = CKK_CHACHA20;
+	CK_ULONG keyLen = 32;
 	CK_ATTRIBUTE keyAttribs[maxAttribs] = {
 		{ CKA_CLASS, &objClass, sizeof(objClass) },
 		{ CKA_TOKEN, &isOnToken, sizeof(isOnToken) },
@@ -10000,6 +10002,12 @@ CK_RV SoftHSM::generateChaCha20
 		{ CKA_KEY_TYPE, &keyType, sizeof(keyType) },
 	};
 	CK_ULONG keyAttribsCount = 4;
+
+	// The key length is fixed, so supply CKA_VALUE_LEN if the caller did not
+	if (!hasValueLen)
+	{
+		keyAttribs[keyAttribsCount++] = { CKA_VALUE_LEN, &keyLen, sizeof(keyLen) };
+	}
 
 	// Add the additional
 	if (ulCount > (maxAttribs - keyAttribsCount))

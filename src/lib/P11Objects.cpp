@@ -1966,19 +1966,26 @@ bool P11ChaCha20SecretKeyObj::init(OSObject *inobject)
 	// Create parent
 	if (!P11SecretKeyObj::init(inobject)) return false;
 
-	// ChaCha20 keys always have a fixed 256-bit length; no CKA_VALUE_LEN
+	// Create attributes
 	P11Attribute* attrValue = new P11AttrValue(osobject,P11Attribute::ck1|P11Attribute::ck4|P11Attribute::ck6|P11Attribute::ck7);
+	P11Attribute* attrValueLen = new P11AttrValueLen(osobject,P11Attribute::ck6);
 
 	// Initialize the attributes
-	if (!attrValue->init())
+	if
+	(
+		!attrValue->init() ||
+		!attrValueLen->init()
+	)
 	{
 		ERROR_MSG("Could not initialize the attribute");
 		delete attrValue;
+		delete attrValueLen;
 		return false;
 	}
 
 	// Add them to the map
 	attributes[attrValue->getType()] = attrValue;
+	attributes[attrValueLen->getType()] = attrValueLen;
 
 	initialized = true;
 	return true;

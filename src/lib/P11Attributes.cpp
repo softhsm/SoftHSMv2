@@ -951,6 +951,15 @@ CK_RV P11AttrValue::updateAttr(Token *token, bool isPrivate, CK_VOID_PTR pValue,
 	ByteString plaintext((unsigned char*)pValue, ulValueLen);
 	ByteString value;
 
+	// ChaCha20 keys are always 256 bits; reject other sizes up front so the
+	// key does not only fail later at C_EncryptInit/C_DecryptInit
+	if (osobject->getUnsignedLongValue(CKA_CLASS, CKO_VENDOR_DEFINED) == CKO_SECRET_KEY &&
+	    osobject->getUnsignedLongValue(CKA_KEY_TYPE, CKK_VENDOR_DEFINED) == CKK_CHACHA20 &&
+	    plaintext.size() != 32)
+	{
+		return CKR_ATTRIBUTE_VALUE_INVALID;
+	}
+
 	// Encrypt
 
 	if (isPrivate)

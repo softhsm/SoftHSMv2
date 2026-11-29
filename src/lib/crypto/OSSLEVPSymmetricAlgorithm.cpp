@@ -172,8 +172,11 @@ bool OSSLEVPSymmetricAlgorithm::encryptInit(const SymmetricKey* key, const SymMo
 
 		if (rv)
 		{
-			EVP_CIPHER_CTX_ctrl(pCurCTX, EVP_CTRL_AEAD_SET_IVLEN, iv.size(), NULL);
-			rv = EVP_EncryptInit_ex(pCurCTX, NULL, NULL, (unsigned char*) currentKey->getKeyBits().const_byte_str(), iv.byte_str());
+			rv = EVP_CIPHER_CTX_ctrl(pCurCTX, EVP_CTRL_AEAD_SET_IVLEN, iv.size(), NULL);
+			if (rv > 0)
+				rv = EVP_EncryptInit_ex(pCurCTX, NULL, NULL, (unsigned char*) currentKey->getKeyBits().const_byte_str(), iv.byte_str());
+			else
+				rv = 0;
 		}
 	}
 	else
@@ -365,8 +368,11 @@ bool OSSLEVPSymmetricAlgorithm::decryptInit(const SymmetricKey* key, const SymMo
 
 		if (rv)
 		{
-			EVP_CIPHER_CTX_ctrl(pCurCTX, EVP_CTRL_AEAD_SET_IVLEN, iv.size(), NULL);
-			rv = EVP_DecryptInit_ex(pCurCTX, NULL, NULL, (unsigned char*) currentKey->getKeyBits().const_byte_str(), iv.byte_str());
+			rv = EVP_CIPHER_CTX_ctrl(pCurCTX, EVP_CTRL_AEAD_SET_IVLEN, iv.size(), NULL);
+			if (rv > 0)
+				rv = EVP_DecryptInit_ex(pCurCTX, NULL, NULL, (unsigned char*) currentKey->getKeyBits().const_byte_str(), iv.byte_str());
+			else
+				rv = 0;
 		}
 	}
 	else
@@ -493,7 +499,8 @@ bool OSSLEVPSymmetricAlgorithm::decryptFinal(ByteString& data)
 			ERROR_MSG("EVP_DecryptUpdate failed: %s", ERR_error_string(ERR_get_error(), NULL));
 
 			// The tag has not been verified yet; do not leave unauthenticated plaintext behind
-			data.wipe();
+			data.wipe(data.size());
+			data.resize(0);
 
 			clean();
 
@@ -516,7 +523,8 @@ bool OSSLEVPSymmetricAlgorithm::decryptFinal(ByteString& data)
 
 		// The tag has not been verified (or verification failed); do not leave
 		// unauthenticated plaintext behind
-		data.wipe();
+		data.wipe(data.size());
+		data.resize(0);
 
 		clean();
 

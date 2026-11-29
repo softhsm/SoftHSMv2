@@ -1817,6 +1817,90 @@ void SymmetricAlgorithmTests::testChaCha20Poly1305EncryptDecrypt()
 	encryptDecrypt({CKM_CHACHA20_POLY1305,&chachaParamsWithoutAAD,sizeof(chachaParamsWithoutAAD)},blockSize,hSessionRO,hKey,blockSize*NR_OF_BLOCKS_IN_TEST);
 }
 
+void SymmetricAlgorithmTests::testChaCha20KeyAndParamValidation()
+{
+	CK_RV rv;
+	CK_SESSION_HANDLE hSessionRO;
+
+	// Just make sure that we finalize any previous tests
+	CRYPTOKI_F_PTR( C_Finalize(NULL_PTR) );
+
+	// Initialize the library and start the test.
+	rv = CRYPTOKI_F_PTR( C_Initialize(NULL_PTR) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	// Open read-only session
+	rv = CRYPTOKI_F_PTR( C_OpenSession(m_initializedTokenSlotID, CKF_SERIAL_SESSION, NULL_PTR, NULL_PTR, &hSessionRO) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	// Login USER into the session so we can create a private object
+	rv = CRYPTOKI_F_PTR( C_Login(hSessionRO,CKU_USER,m_userPin1,m_userPin1Length) );
+	CPPUNIT_ASSERT(rv==CKR_OK);
+
+	CK_MECHANISM genMechanism = { CKM_CHACHA20_KEY_GEN, NULL_PTR, 0 };
+	CK_BBOOL bToken = IN_SESSION;
+	CK_BBOOL bPrivate = IS_PUBLIC;
+	CK_BBOOL bTrue = CK_TRUE;
+	CK_ULONG valueLen;
+	CK_ATTRIBUTE keyAttribs[] = {
+		{ CKA_TOKEN, &bToken, sizeof(bToken) },
+		{ CKA_PRIVATE, &bPrivate, sizeof(bPrivate) },
+		{ CKA_ENCRYPT, &bTrue, sizeof(bTrue) },
+		{ CKA_DECRYPT, &bTrue, sizeof(bTrue) },
+		{ CKA_VALUE_LEN, &valueLen, sizeof(valueLen) }
+	};
+	CK_ULONG readLen = 0;
+	CK_ATTRIBUTE readAttribs[] = {
+		{ CKA_VALUE_LEN, &readLen, sizeof(readLen) }
+	};
+	CK_OBJECT_HANDLE hKey = CK_INVALID_HANDLE;
+
+	// CKA_VALUE_LEN of 32 is accepted on generate and can be read back
+	valueLen = 32;
+	rv = CRYPTOKI_F_PTR( C_GenerateKey(hSessionRO, &genMechanism, keyAttribs, sizeof(keyAttribs)/sizeof(CK_ATTRIBUTE), &hKey) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	rv = CRYPTOKI_F_PTR( C_GetAttributeValue(hSessionRO, hKey, readAttribs, 1) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	CPPUNIT_ASSERT(readLen == 32);
+
+	// Any other CKA_VALUE_LEN is rejected on generate
+	valueLen = 16;
+	hKey = CK_INVALID_HANDLE;
+	rv = CRYPTOKI_F_PTR( C_GenerateKey(hSessionRO, &genMechanism, keyAttribs, sizeof(keyAttribs)/sizeof(CK_ATTRIBUTE), &hKey) );
+	CPPUNIT_ASSERT(rv == CKR_ATTRIBUTE_VALUE_INVALID);
+
+	// Without CKA_VALUE_LEN in the template, it is still set to 32
+	rv = generateChaCha20Key(hSessionRO,IN_SESSION,IS_PUBLIC,hKey);
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	readLen = 0;
+	rv = CRYPTOKI_F_PTR( C_GetAttributeValue(hSessionRO, hKey, readAttribs, 1) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	CPPUNIT_ASSERT(readLen == 32);
+
+	// A non-96-bit nonce is rejected
+	CK_BYTE nonce[12] = { 0 };
+	CK_SALSA20_CHACHA20_POLY1305_PARAMS shortNonceParams = { &nonce[0], 64, NULL_PTR, 0 };
+	CK_MECHANISM shortNonceMech = { CKM_CHACHA20_POLY1305, &shortNonceParams, sizeof(shortNonceParams) };
+	rv = CRYPTOKI_F_PTR( C_EncryptInit(hSessionRO, &shortNonceMech, hKey) );
+	CPPUNIT_ASSERT(rv == CKR_MECHANISM_PARAM_INVALID);
+	rv = CRYPTOKI_F_PTR( C_DecryptInit(hSessionRO, &shortNonceMech, hKey) );
+	CPPUNIT_ASSERT(rv == CKR_MECHANISM_PARAM_INVALID);
+
+	// Importing a key that is not 32 bytes is rejected
+	Bytes shortKey(16, 0x42);
+	rv = importKey(hSessionRO, IN_SESSION, IS_PUBLIC, hKey, CKK_CHACHA20, shortKey);
+	CPPUNIT_ASSERT(rv == CKR_ATTRIBUTE_VALUE_INVALID);
+
+	// Importing a 32-byte key works and sets CKA_VALUE_LEN
+	Bytes goodKey(32, 0x42);
+	rv = importKey(hSessionRO, IN_SESSION, IS_PUBLIC, hKey, CKK_CHACHA20, goodKey);
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	readLen = 0;
+	rv = CRYPTOKI_F_PTR( C_GetAttributeValue(hSessionRO, hKey, readAttribs, 1) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	CPPUNIT_ASSERT(readLen == 32);
+}
+
 static SymmetricAlgorithmTests::Bytes hexToBytes(const char* hex)
 {
 	SymmetricAlgorithmTests::Bytes out;
