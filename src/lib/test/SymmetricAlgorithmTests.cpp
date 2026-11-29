@@ -2102,6 +2102,13 @@ void SymmetricAlgorithmTests::testChaCha20KeyAndParamValidation()
 	rv = CRYPTOKI_F_PTR( C_GenerateKey(hSessionRO, &genMechanism, keyAttribs, sizeof(keyAttribs)/sizeof(CK_ATTRIBUTE), &hKey) );
 	CPPUNIT_ASSERT(rv == CKR_ATTRIBUTE_VALUE_INVALID);
 
+	// A NULL CKA_VALUE_LEN value is rejected rather than dereferenced
+	keyAttribs[4].pValue = NULL_PTR;
+	hKey = CK_INVALID_HANDLE;
+	rv = CRYPTOKI_F_PTR( C_GenerateKey(hSessionRO, &genMechanism, keyAttribs, sizeof(keyAttribs)/sizeof(CK_ATTRIBUTE), &hKey) );
+	CPPUNIT_ASSERT(rv == CKR_ATTRIBUTE_VALUE_INVALID);
+	keyAttribs[4].pValue = &valueLen;
+
 	// Without CKA_VALUE_LEN in the template, it is still set to 32
 	rv = generateChaCha20Key(hSessionRO,IN_SESSION,IS_PUBLIC,hKey);
 	CPPUNIT_ASSERT(rv == CKR_OK);

@@ -10291,7 +10291,7 @@ CK_RV SoftHSM::generateChaCha20
 		switch (pTemplate[i].type)
 		{
 			case CKA_VALUE_LEN:
-				if (pTemplate[i].ulValueLen != sizeof(CK_ULONG))
+				if (pTemplate[i].pValue == NULL_PTR || pTemplate[i].ulValueLen != sizeof(CK_ULONG))
 				{
 					INFO_MSG("CKA_VALUE_LEN does not have the size of CK_ULONG");
 					return CKR_ATTRIBUTE_VALUE_INVALID;
