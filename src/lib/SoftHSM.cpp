@@ -394,6 +394,35 @@ static CK_RV checkKeyLength(CK_KEY_TYPE keyType, size_t byteLen)
 	return CKR_OK;
 }
 
+// An attribute that C_GetAttributeValue would refuse with CKR_ATTRIBUTE_SENSITIVE
+// (PKCS#11 v3.2 Table 10, note 7): the secret parts of a secret or private key
+// that is sensitive or not extractable. A search must not match on it, or
+// C_FindObjects confirms a guessed value. Keep the list in sync with the
+// attributes marked P11Attribute::ck7 in P11Attributes.h and P11Objects.cpp.
+static bool isHiddenKeyAttribute(OSObject *object, CK_ATTRIBUTE_TYPE type)
+{
+	CK_OBJECT_CLASS objClass = object->getUnsignedLongValue(CKA_CLASS, CKO_VENDOR_DEFINED);
+	if (objClass != CKO_SECRET_KEY && objClass != CKO_PRIVATE_KEY)
+		return false;
+	if (!object->getBooleanValue(CKA_SENSITIVE, false) &&
+	    object->getBooleanValue(CKA_EXTRACTABLE, true))
+		return false;
+	switch (type)
+	{
+		case CKA_VALUE:
+		case CKA_SEED:
+		case CKA_PRIVATE_EXPONENT:
+		case CKA_PRIME_1:
+		case CKA_PRIME_2:
+		case CKA_EXPONENT_1:
+		case CKA_EXPONENT_2:
+		case CKA_COEFFICIENT:
+			return true;
+		default:
+			return false;
+	}
+}
+
 static CK_RV newP11Object(OSObject *object, P11Object **p11object)
 {
 	CK_OBJECT_CLASS objClass = object->getUnsignedLongValue(CKA_CLASS, CKO_VENDOR_DEFINED);
@@ -2283,6 +2312,10 @@ CK_RV SoftHSM::C_FindObjectsInit(CK_SESSION_HANDLE hSession, CK_ATTRIBUTE_PTR pT
 			bAttrMatch = false;
 
 			if (!(*it)->attributeExists(pTemplate[i].type))
+				break;
+
+			// Never match on a value the caller is not allowed to read.
+			if (isHiddenKeyAttribute(*it, pTemplate[i].type))
 				break;
 
 			OSAttribute attr = (*it)->getAttribute(pTemplate[i].type);
