@@ -1877,14 +1877,18 @@ void SymmetricAlgorithmTests::testChaCha20KeyAndParamValidation()
 	CPPUNIT_ASSERT(rv == CKR_OK);
 	CPPUNIT_ASSERT(readLen == 32);
 
-	// A non-96-bit nonce is rejected
-	CK_BYTE nonce[12] = { 0 };
-	CK_SALSA20_CHACHA20_POLY1305_PARAMS shortNonceParams = { &nonce[0], 64, NULL_PTR, 0 };
-	CK_MECHANISM shortNonceMech = { CKM_CHACHA20_POLY1305, &shortNonceParams, sizeof(shortNonceParams) };
-	rv = CRYPTOKI_F_PTR( C_EncryptInit(hSessionRO, &shortNonceMech, hKey) );
-	CPPUNIT_ASSERT(rv == CKR_MECHANISM_PARAM_INVALID);
-	rv = CRYPTOKI_F_PTR( C_DecryptInit(hSessionRO, &shortNonceMech, hKey) );
-	CPPUNIT_ASSERT(rv == CKR_MECHANISM_PARAM_INVALID);
+	// Nonce lengths other than 64 or 96 bits are rejected
+	CK_BYTE nonce[24] = { 0 };
+	CK_ULONG badNonceBits[] = { 0, 32, 80, 128, 192 };
+	for (size_t i = 0; i < sizeof(badNonceBits)/sizeof(badNonceBits[0]); i++)
+	{
+		CK_SALSA20_CHACHA20_POLY1305_PARAMS badNonceParams = { &nonce[0], badNonceBits[i], NULL_PTR, 0 };
+		CK_MECHANISM badNonceMech = { CKM_CHACHA20_POLY1305, &badNonceParams, sizeof(badNonceParams) };
+		rv = CRYPTOKI_F_PTR( C_EncryptInit(hSessionRO, &badNonceMech, hKey) );
+		CPPUNIT_ASSERT(rv == CKR_MECHANISM_PARAM_INVALID);
+		rv = CRYPTOKI_F_PTR( C_DecryptInit(hSessionRO, &badNonceMech, hKey) );
+		CPPUNIT_ASSERT(rv == CKR_MECHANISM_PARAM_INVALID);
+	}
 
 	// Importing a key that is not 32 bytes is rejected
 	Bytes shortKey(16, 0x42);
@@ -1914,8 +1918,9 @@ static SymmetricAlgorithmTests::Bytes hexToBytes(const char* hex)
 
 void SymmetricAlgorithmTests::testChaCha20Poly1305KnownAnswer()
 {
-	// Test vectors from RFC 8439: key, nonce, plaintext, AAD, ciphertext || tag
-	static const char* testVectors[2][5] =
+	// Test vectors from RFC 8439 (plus one 64-bit nonce vector generated with
+	// PyCryptodome's RFC 7539 implementation): key, nonce, plaintext, AAD, ciphertext || tag
+	static const char* testVectors[3][5] =
 	{
 		// Section 2.8.2 (nonce is the 32-bit constant 07000000 || IV 4041424344454647)
 		{
@@ -1934,6 +1939,15 @@ void SymmetricAlgorithmTests::testChaCha20Poly1305KnownAnswer()
 			"F33388860000000000004E91",
 			"64A0861575861AF460F062C79BE643BD5E805CFD345CF389F108670AC76C8CB24C6CFC18755D43EEA09EE94E382D26B0BDB7B73C321B0100D4F03B7F355894CF332F830E710B97CE98C8A84ABD0B948114AD176E008D33BD60F982B1FF37C8559797A06EF4F0EF61C186324E2B3506383606907B6A7C02B0F9F6157B53C867E4B9166C767B804D46A59B5216CDE7A4E99040C5A40433225EE282A1B0A06C523EAF4534D7F83FA1155B0047718CBC546A0D072B04B3564EEA1B422273F548271A0BB2316053FA76991955EBD63159434ECEBB4E466DAE5A1073A6727627097A1049E617D91D361094FA68F0FF77987130305BEABA2EDA04DF997B714D6C6F2C29A6AD5CB4022B02709B"
 			"EEAD9D67890CBB22392336FEA1851F38"
+		},
+		// 64-bit nonce
+		{
+			"000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F",
+			"0102030405060708",
+			"41414141414141414141414141414141414141414141414141414141414141414141414141",
+			"090909",
+			"AEA7E4B9E4CDE9DD51FEA997CBAD661FD4CD25105D0C695D5A9475A32DA9E4C476514ECC2B"
+			"D9F50C60EA79EDB363845B6DE395258E"
 		}
 	};
 
@@ -1955,7 +1969,7 @@ void SymmetricAlgorithmTests::testChaCha20Poly1305KnownAnswer()
 	rv = CRYPTOKI_F_PTR( C_Login(hSessionRO,CKU_USER,m_userPin1,m_userPin1Length) );
 	CPPUNIT_ASSERT(rv==CKR_OK);
 
-	for (int i = 0; i < 2; i++)
+	for (int i = 0; i < 3; i++)
 	{
 		Bytes vKey = hexToBytes(testVectors[i][0]);
 		Bytes vNonce = hexToBytes(testVectors[i][1]);

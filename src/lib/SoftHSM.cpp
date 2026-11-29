@@ -2626,8 +2626,9 @@ CK_RV SoftHSM::SymEncryptInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMech
 				DEBUG_MSG("ChaCha20-Poly1305 requires parameters");
 				return CKR_ARGUMENTS_BAD;
 			}
-			// Only the 96-bit (RFC 8439) nonce is supported
-			if (CK_SALSA20_CHACHA20_POLY1305_PARAMS_PTR(pMechanism->pParameter)->ulNonceBits != 96)
+			// PKCS#11 allows a 64-bit or a 96-bit nonce
+			if (CK_SALSA20_CHACHA20_POLY1305_PARAMS_PTR(pMechanism->pParameter)->ulNonceBits != 64 &&
+			    CK_SALSA20_CHACHA20_POLY1305_PARAMS_PTR(pMechanism->pParameter)->ulNonceBits != 96)
 			{
 				DEBUG_MSG("Invalid ulNonceBits");
 				return CKR_MECHANISM_PARAM_INVALID;
@@ -2637,8 +2638,17 @@ CK_RV SoftHSM::SymEncryptInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMech
 				DEBUG_MSG("ChaCha20-Poly1305 requires a nonce");
 				return CKR_ARGUMENTS_BAD;
 			}
-			iv.resize(CK_SALSA20_CHACHA20_POLY1305_PARAMS_PTR(pMechanism->pParameter)->ulNonceBits / 8);
-			memcpy(&iv[0], CK_SALSA20_CHACHA20_POLY1305_PARAMS_PTR(pMechanism->pParameter)->pNonce, iv.size());
+			// Backends always get a 96-bit nonce. A 64-bit nonce is left-padded
+			// with 32 zero bits, which is the RFC 7539 construction with a
+			// 64-bit nonce (and 64-bit block counter) for messages below 2^32
+			// blocks. Passing 8 bytes directly is not portable: OpenSSL rejects
+			// it and Botan switches to the legacy pre-RFC Poly1305 layout.
+			iv.resize(12);
+			{
+				size_t nonceLen = CK_SALSA20_CHACHA20_POLY1305_PARAMS_PTR(pMechanism->pParameter)->ulNonceBits / 8;
+				memset(&iv[0], 0, iv.size() - nonceLen);
+				memcpy(&iv[iv.size() - nonceLen], CK_SALSA20_CHACHA20_POLY1305_PARAMS_PTR(pMechanism->pParameter)->pNonce, nonceLen);
+			}
 			aad.resize(CK_SALSA20_CHACHA20_POLY1305_PARAMS_PTR(pMechanism->pParameter)->ulAADLen);
 			if (aad.size() > 0)
 			{
@@ -3418,8 +3428,9 @@ CK_RV SoftHSM::SymDecryptInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMech
 				DEBUG_MSG("ChaCha20-Poly1305 requires parameters");
 				return CKR_ARGUMENTS_BAD;
 			}
-			// Only the 96-bit (RFC 8439) nonce is supported
-			if (CK_SALSA20_CHACHA20_POLY1305_PARAMS_PTR(pMechanism->pParameter)->ulNonceBits != 96)
+			// PKCS#11 allows a 64-bit or a 96-bit nonce
+			if (CK_SALSA20_CHACHA20_POLY1305_PARAMS_PTR(pMechanism->pParameter)->ulNonceBits != 64 &&
+			    CK_SALSA20_CHACHA20_POLY1305_PARAMS_PTR(pMechanism->pParameter)->ulNonceBits != 96)
 			{
 				DEBUG_MSG("Invalid ulNonceBits");
 				return CKR_MECHANISM_PARAM_INVALID;
@@ -3429,8 +3440,17 @@ CK_RV SoftHSM::SymDecryptInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMech
 				DEBUG_MSG("ChaCha20-Poly1305 requires a nonce");
 				return CKR_ARGUMENTS_BAD;
 			}
-			iv.resize(CK_SALSA20_CHACHA20_POLY1305_PARAMS_PTR(pMechanism->pParameter)->ulNonceBits / 8);
-			memcpy(&iv[0], CK_SALSA20_CHACHA20_POLY1305_PARAMS_PTR(pMechanism->pParameter)->pNonce, iv.size());
+			// Backends always get a 96-bit nonce. A 64-bit nonce is left-padded
+			// with 32 zero bits, which is the RFC 7539 construction with a
+			// 64-bit nonce (and 64-bit block counter) for messages below 2^32
+			// blocks. Passing 8 bytes directly is not portable: OpenSSL rejects
+			// it and Botan switches to the legacy pre-RFC Poly1305 layout.
+			iv.resize(12);
+			{
+				size_t nonceLen = CK_SALSA20_CHACHA20_POLY1305_PARAMS_PTR(pMechanism->pParameter)->ulNonceBits / 8;
+				memset(&iv[0], 0, iv.size() - nonceLen);
+				memcpy(&iv[iv.size() - nonceLen], CK_SALSA20_CHACHA20_POLY1305_PARAMS_PTR(pMechanism->pParameter)->pNonce, nonceLen);
+			}
 			aad.resize(CK_SALSA20_CHACHA20_POLY1305_PARAMS_PTR(pMechanism->pParameter)->ulAADLen);
 			if (aad.size() > 0)
 			{
