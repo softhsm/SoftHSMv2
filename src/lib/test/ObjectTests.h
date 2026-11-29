@@ -53,6 +53,7 @@ class ObjectTests : public TestsBase
 	CPPUNIT_TEST(testGetAttributeValue);
 	CPPUNIT_TEST(testSetAttributeValue);
 	CPPUNIT_TEST(testFindObjects);
+	CPPUNIT_TEST(testEmptyTemplate);
 	CPPUNIT_TEST(testGenerateKeys);
 	CPPUNIT_TEST(testCreateCertificates);
 	CPPUNIT_TEST(testDefaultDataAttributes);
@@ -82,6 +83,7 @@ public:
 	void testGetAttributeValue();
 	void testSetAttributeValue();
 	void testFindObjects();
+	void testEmptyTemplate();
 	void testGenerateKeys();
 	void testCreateCertificates();
 	void testDefaultDataAttributes();
