@@ -1712,8 +1712,12 @@ void ObjectTests::testEmptyTemplate()
 	CK_BYTE derivationData[] = { 0x01, 0x02, 0x03, 0x04 };
 	CK_KEY_DERIVATION_STRING_DATA deriveParams = { derivationData, sizeof(derivationData) };
 	CK_MECHANISM deriveMech = { CKM_CONCATENATE_BASE_AND_DATA, &deriveParams, sizeof(deriveParams) };
-	CK_MECHANISM unwrapMech = { CKM_AES_KEY_WRAP, NULL_PTR, 0 };
-	CK_BYTE wrapped[24];
+	// CKM_AES_CBC_PAD is always available, unlike CKM_AES_KEY_WRAP, which
+	// depends on HAVE_AES_KEY_WRAP; the template is checked before unwrapping
+	CK_BYTE unwrapIv[16];
+	memset(unwrapIv, 0x00, sizeof(unwrapIv));
+	CK_MECHANISM unwrapMech = { CKM_AES_CBC_PAD, unwrapIv, sizeof(unwrapIv) };
+	CK_BYTE wrapped[32];
 	memset(wrapped, 0x5A, sizeof(wrapped));
 
 	// Expected result for an empty template, whichever form it takes
