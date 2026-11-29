@@ -1658,6 +1658,116 @@ void ObjectTests::testFindObjects()
 }
 
 
+void ObjectTests::testEmptyTemplate()
+{
+	// Issue #938: an empty template may be passed as NULL_PTR with a count
+	// of 0. It must behave like a non-NULL pointer with a count of 0, and a
+	// NULL_PTR template with a non-zero count must still be refused.
+	CK_RV rv;
+	CK_SESSION_HANDLE hSession;
+
+	// Just make sure that we finalize any previous tests
+	CRYPTOKI_F_PTR( C_Finalize(NULL_PTR) );
+
+	// Initialize the library and start the test.
+	rv = CRYPTOKI_F_PTR( C_Initialize(NULL_PTR) );
+	CPPUNIT_ASSERT_EQUAL(CKR_OK, rv);
+
+	// Open read-write session
+	rv = CRYPTOKI_F_PTR( C_OpenSession(m_initializedTokenSlotID, CKF_SERIAL_SESSION | CKF_RW_SESSION, NULL_PTR, NULL_PTR, &hSession) );
+	CPPUNIT_ASSERT_EQUAL(CKR_OK, rv);
+
+	// Login USER into the session so we can create private objects
+	rv = CRYPTOKI_F_PTR( C_Login(hSession,CKU_USER,m_userPin1,m_userPin1Length) );
+	CPPUNIT_ASSERT_EQUAL(CKR_OK, rv);
+
+	// A non-NULL pointer that must never be dereferenced with a count of 0
+	CK_ATTRIBUTE dummy = { CKA_LABEL, NULL_PTR, 0 };
+	CK_ATTRIBUTE_PTR templates[] = { NULL_PTR, &dummy };
+
+	CK_OBJECT_HANDLE hObject = CK_INVALID_HANDLE;
+	rv = createDataObjectNormal(hSession, IN_SESSION, IS_PUBLIC, hObject);
+	CPPUNIT_ASSERT_EQUAL(CKR_OK, rv);
+
+	// AES key that may wrap, unwrap and derive
+	CK_OBJECT_CLASS secretClass = CKO_SECRET_KEY;
+	CK_KEY_TYPE aesType = CKK_AES;
+	CK_BBOOL bTrue = CK_TRUE;
+	CK_BBOOL bFalse = CK_FALSE;
+	CK_BYTE aesValue[16];
+	memset(aesValue, 0x42, sizeof(aesValue));
+	CK_ATTRIBUTE aesAttribs[] = {
+		{ CKA_CLASS, &secretClass, sizeof(secretClass) },
+		{ CKA_KEY_TYPE, &aesType, sizeof(aesType) },
+		{ CKA_TOKEN, &bFalse, sizeof(bFalse) },
+		{ CKA_PRIVATE, &bTrue, sizeof(bTrue) },
+		{ CKA_UNWRAP, &bTrue, sizeof(bTrue) },
+		{ CKA_DERIVE, &bTrue, sizeof(bTrue) },
+		{ CKA_VALUE, aesValue, sizeof(aesValue) }
+	};
+	CK_OBJECT_HANDLE hAes = CK_INVALID_HANDLE;
+	rv = CRYPTOKI_F_PTR( C_CreateObject(hSession, aesAttribs, sizeof(aesAttribs)/sizeof(CK_ATTRIBUTE), &hAes) );
+	CPPUNIT_ASSERT_EQUAL(CKR_OK, rv);
+
+	CK_BYTE derivationData[] = { 0x01, 0x02, 0x03, 0x04 };
+	CK_KEY_DERIVATION_STRING_DATA deriveParams = { derivationData, sizeof(derivationData) };
+	CK_MECHANISM deriveMech = { CKM_CONCATENATE_BASE_AND_DATA, &deriveParams, sizeof(deriveParams) };
+	CK_MECHANISM unwrapMech = { CKM_AES_KEY_WRAP, NULL_PTR, 0 };
+	CK_BYTE wrapped[24];
+	memset(wrapped, 0x5A, sizeof(wrapped));
+
+	// Expected result for an empty template, whichever form it takes
+	const CK_RV expectCopy = CKR_OK;
+	const CK_RV expectCreate = CKR_TEMPLATE_INCOMPLETE;
+	const CK_RV expectGet = CKR_OK;
+	const CK_RV expectSet = CKR_OK;
+	const CK_RV expectDerive = CKR_OK;	// implicit generic secret
+	const CK_RV expectUnwrap = CKR_TEMPLATE_INCOMPLETE;
+
+	for (size_t t = 0; t < sizeof(templates)/sizeof(templates[0]); t++)
+	{
+		CK_ATTRIBUTE_PTR pTemplate = templates[t];
+		CK_OBJECT_HANDLE hNew = CK_INVALID_HANDLE;
+
+		rv = CRYPTOKI_F_PTR( C_CopyObject(hSession, hObject, pTemplate, 0, &hNew) );
+		CPPUNIT_ASSERT_EQUAL(expectCopy, rv);
+		CPPUNIT_ASSERT(hNew != CK_INVALID_HANDLE);
+		CPPUNIT_ASSERT_EQUAL(CKR_OK, CRYPTOKI_F_PTR( C_DestroyObject(hSession, hNew) ));
+
+		hNew = CK_INVALID_HANDLE;
+		rv = CRYPTOKI_F_PTR( C_CreateObject(hSession, pTemplate, 0, &hNew) );
+		CPPUNIT_ASSERT_EQUAL(expectCreate, rv);
+
+		rv = CRYPTOKI_F_PTR( C_GetAttributeValue(hSession, hObject, pTemplate, 0) );
+		CPPUNIT_ASSERT_EQUAL(expectGet, rv);
+
+		rv = CRYPTOKI_F_PTR( C_SetAttributeValue(hSession, hObject, pTemplate, 0) );
+		CPPUNIT_ASSERT_EQUAL(expectSet, rv);
+
+		hNew = CK_INVALID_HANDLE;
+		rv = CRYPTOKI_F_PTR( C_DeriveKey(hSession, &deriveMech, hAes, pTemplate, 0, &hNew) );
+		CPPUNIT_ASSERT_EQUAL(expectDerive, rv);
+		CPPUNIT_ASSERT(hNew != CK_INVALID_HANDLE);
+		CPPUNIT_ASSERT_EQUAL(CKR_OK, CRYPTOKI_F_PTR( C_DestroyObject(hSession, hNew) ));
+
+		hNew = CK_INVALID_HANDLE;
+		rv = CRYPTOKI_F_PTR( C_UnwrapKey(hSession, &unwrapMech, hAes, wrapped, sizeof(wrapped), pTemplate, 0, &hNew) );
+		CPPUNIT_ASSERT_EQUAL(expectUnwrap, rv);
+	}
+
+	// A NULL_PTR template with a non-zero count is still refused
+	CK_OBJECT_HANDLE hNew = CK_INVALID_HANDLE;
+	CPPUNIT_ASSERT_EQUAL(CKR_ARGUMENTS_BAD, CRYPTOKI_F_PTR( C_CopyObject(hSession, hObject, NULL_PTR, 1, &hNew) ));
+	CPPUNIT_ASSERT_EQUAL(CKR_ARGUMENTS_BAD, CRYPTOKI_F_PTR( C_CreateObject(hSession, NULL_PTR, 1, &hNew) ));
+	CPPUNIT_ASSERT_EQUAL(CKR_ARGUMENTS_BAD, CRYPTOKI_F_PTR( C_GetAttributeValue(hSession, hObject, NULL_PTR, 1) ));
+	CPPUNIT_ASSERT_EQUAL(CKR_ARGUMENTS_BAD, CRYPTOKI_F_PTR( C_SetAttributeValue(hSession, hObject, NULL_PTR, 1) ));
+	CPPUNIT_ASSERT_EQUAL(CKR_ARGUMENTS_BAD, CRYPTOKI_F_PTR( C_DeriveKey(hSession, &deriveMech, hAes, NULL_PTR, 1, &hNew) ));
+	CPPUNIT_ASSERT_EQUAL(CKR_ARGUMENTS_BAD, CRYPTOKI_F_PTR( C_UnwrapKey(hSession, &unwrapMech, hAes, wrapped, sizeof(wrapped), NULL_PTR, 1, &hNew) ));
+
+	CPPUNIT_ASSERT_EQUAL(CKR_OK, CRYPTOKI_F_PTR( C_DestroyObject(hSession, hAes) ));
+	CPPUNIT_ASSERT_EQUAL(CKR_OK, CRYPTOKI_F_PTR( C_DestroyObject(hSession, hObject) ));
+}
+
 void ObjectTests::testGenerateKeys()
 {
 	CK_RV rv;
