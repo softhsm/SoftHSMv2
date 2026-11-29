@@ -8847,6 +8847,14 @@ CK_RV SoftHSM::C_UnwrapKey
 			return rv;
 	}
 
+	// ChaCha20 keys are always 256 bits
+	if (objClass == CKO_SECRET_KEY && keyType == CKK_CHACHA20 && keydata.size() != 32)
+	{
+		INFO_MSG("Unwrapped ChaCha20 key must be 32 bytes");
+		keydata.wipe(keydata.size());
+		return CKR_WRAPPED_KEY_INVALID;
+	}
+
 	// Create the secret object using C_CreateObject
 	rv = this->CreateObject(hSession, secretAttribs, secretAttribsCount, hKey, OBJECT_OP_UNWRAP);
 
@@ -10379,7 +10387,7 @@ CK_RV SoftHSM::generateChaCha20
 	// Store the attributes that are being supplied
 	if (rv == CKR_OK)
 	{
-		OSObject* osobject = (OSObject*)handleManager->getObject(*phKey);
+		OSObjectRef osobject = handleManager->getObject(*phKey);
 		if (osobject == NULL_PTR || !osobject->isValid()) {
 			rv = CKR_FUNCTION_FAILED;
 		} else if (osobject->startTransaction()) {
@@ -10433,7 +10441,7 @@ CK_RV SoftHSM::generateChaCha20
 	{
 		if (*phKey != CK_INVALID_HANDLE)
 		{
-			OSObject* oskey = (OSObject*)handleManager->getObject(*phKey);
+			OSObjectRef oskey = handleManager->getObject(*phKey);
 			handleManager->destroyObject(*phKey);
 			if (oskey) oskey->destroyObject();
 			*phKey = CK_INVALID_HANDLE;
