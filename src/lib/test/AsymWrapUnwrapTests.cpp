@@ -347,3 +347,107 @@ void AsymWrapUnwrapTests::testRsaWrapUnwrap()
 	rsaWrapUnwrap(CKM_RSA_PKCS_OAEP,hSessionRO,hPublicKey,hPrivateKey);
 	rsaWrapUnwrap(CKM_RSA_AES_KEY_WRAP, hSessionRO, hPublicKey, hPrivateKey);
 }
+
+// CKM_RSA_AES_KEY_WRAP must wrap the temporary AES key with the OAEP hash
+// and MGF the caller asked for in pOAEPParams. A wrap/unwrap round trip
+// alone cannot tell, as it passes even when both sides substitute the same
+// hash, so the RSA part is also opened with stand-alone CKM_RSA_PKCS_OAEP.
+void AsymWrapUnwrapTests::rsaAesKeyWrapOaepHash(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hPublicKey, CK_OBJECT_HANDLE hPrivateKey, CK_MECHANISM_TYPE hashAlg, CK_RSA_PKCS_MGF_TYPE mgf)
+{
+	CK_RV rv;
+	CK_RSA_PKCS_OAEP_PARAMS oaepParams = { hashAlg, mgf, CKZ_DATA_SPECIFIED, NULL_PTR, 0 };
+	CK_RSA_AES_KEY_WRAP_PARAMS rsaAesParams = { 256, &oaepParams };
+	CK_MECHANISM mechanism = { CKM_RSA_AES_KEY_WRAP, &rsaAesParams, sizeof(rsaAesParams) };
+	CK_MECHANISM oaepMechanism = { CKM_RSA_PKCS_OAEP, &oaepParams, sizeof(oaepParams) };
+	CK_RSA_PKCS_OAEP_PARAMS sha1Params = { CKM_SHA_1, CKG_MGF1_SHA1, CKZ_DATA_SPECIFIED, NULL_PTR, 0 };
+	CK_MECHANISM sha1Mechanism = { CKM_RSA_PKCS_OAEP, &sha1Params, sizeof(sha1Params) };
+	// generateRsaKeyPair makes a 1536-bit key
+	const CK_ULONG modulusLen = 1536 / 8;
+	CK_BYTE wrapped[2048];
+	CK_ULONG ulWrappedLen = sizeof(wrapped);
+	CK_BYTE tempKey[256];
+	CK_ULONG ulTempKeyLen = sizeof(tempKey);
+	CK_BYTE symValue[64];
+	CK_BYTE unwrappedValue[64];
+	CK_OBJECT_HANDLE symKey = CK_INVALID_HANDLE;
+	CK_OBJECT_HANDLE unwrappedKey = CK_INVALID_HANDLE;
+	CK_BBOOL bFalse = CK_FALSE;
+	CK_BBOOL bTrue = CK_TRUE;
+	CK_OBJECT_CLASS keyClass = CKO_SECRET_KEY;
+	CK_KEY_TYPE keyType = CKK_AES;
+	CK_ATTRIBUTE unwrapTemplate[] = {
+		{ CKA_CLASS, &keyClass, sizeof(keyClass) },
+		{ CKA_KEY_TYPE, &keyType, sizeof(keyType) },
+		{ CKA_TOKEN, &bFalse, sizeof(bFalse) },
+		{ CKA_SENSITIVE, &bFalse, sizeof(bFalse) },
+		{ CKA_EXTRACTABLE, &bTrue, sizeof(bTrue) }
+	};
+	CK_ATTRIBUTE valueTemplate[] = {
+		{ CKA_VALUE, &symValue, sizeof(symValue) }
+	};
+	CK_ATTRIBUTE unwrappedValueTemplate[] = {
+		{ CKA_VALUE, &unwrappedValue, sizeof(unwrappedValue) }
+	};
+
+	rv = generateAesKey(hSession, symKey);
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	rv = CRYPTOKI_F_PTR( C_GetAttributeValue(hSession, symKey, valueTemplate, 1) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	rv = CRYPTOKI_F_PTR( C_WrapKey(hSession, &mechanism, hPublicKey, symKey, wrapped, &ulWrappedLen) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	CPPUNIT_ASSERT(ulWrappedLen > modulusLen);
+
+	// The RSA part opens with the requested OAEP parameters, to a key of
+	// ulAESKeyBits...
+	rv = CRYPTOKI_F_PTR( C_DecryptInit(hSession, &oaepMechanism, hPrivateKey) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	rv = CRYPTOKI_F_PTR( C_Decrypt(hSession, wrapped, modulusLen, tempKey, &ulTempKeyLen) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	CPPUNIT_ASSERT(ulTempKeyLen == 256 / 8);
+
+	// ...and not with SHA-1 ones
+	rv = CRYPTOKI_F_PTR( C_DecryptInit(hSession, &sha1Mechanism, hPrivateKey) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	ulTempKeyLen = sizeof(tempKey);
+	rv = CRYPTOKI_F_PTR( C_Decrypt(hSession, wrapped, modulusLen, tempKey, &ulTempKeyLen) );
+	CPPUNIT_ASSERT(rv != CKR_OK);
+
+	// The whole blob unwraps to the original key
+	rv = CRYPTOKI_F_PTR( C_UnwrapKey(hSession, &mechanism, hPrivateKey, wrapped, ulWrappedLen, unwrapTemplate, sizeof(unwrapTemplate)/sizeof(CK_ATTRIBUTE), &unwrappedKey) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	rv = CRYPTOKI_F_PTR( C_GetAttributeValue(hSession, unwrappedKey, unwrappedValueTemplate, 1) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	CPPUNIT_ASSERT(unwrappedValueTemplate[0].ulValueLen == valueTemplate[0].ulValueLen);
+	CPPUNIT_ASSERT(memcmp(unwrappedValue, symValue, valueTemplate[0].ulValueLen) == 0);
+
+	CRYPTOKI_F_PTR( C_DestroyObject(hSession, unwrappedKey) );
+	CRYPTOKI_F_PTR( C_DestroyObject(hSession, symKey) );
+}
+
+void AsymWrapUnwrapTests::testRsaAesKeyWrapOaepHash()
+{
+	CK_RV rv;
+	CK_SESSION_HANDLE hSessionRO;
+	CK_SESSION_HANDLE hSessionRW;
+	CK_OBJECT_HANDLE hPublicKey = CK_INVALID_HANDLE;
+	CK_OBJECT_HANDLE hPrivateKey = CK_INVALID_HANDLE;
+
+	// Just make sure that we finalize any previous tests
+	CRYPTOKI_F_PTR( C_Finalize(NULL_PTR) );
+
+	rv = CRYPTOKI_F_PTR( C_Initialize(NULL_PTR) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	rv = CRYPTOKI_F_PTR( C_OpenSession(m_initializedTokenSlotID, CKF_SERIAL_SESSION, NULL_PTR, NULL_PTR, &hSessionRO) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	rv = CRYPTOKI_F_PTR( C_OpenSession(m_initializedTokenSlotID, CKF_SERIAL_SESSION | CKF_RW_SESSION, NULL_PTR, NULL_PTR, &hSessionRW) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	rv = CRYPTOKI_F_PTR( C_Login(hSessionRO,CKU_USER,m_userPin1,m_userPin1Length) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	rv = generateRsaKeyPair(hSessionRW, IN_SESSION, IS_PRIVATE, IN_SESSION, IS_PRIVATE, hPublicKey, hPrivateKey);
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	rsaAesKeyWrapOaepHash(hSessionRO, hPublicKey, hPrivateKey, CKM_SHA256, CKG_MGF1_SHA256);
+	rsaAesKeyWrapOaepHash(hSessionRO, hPublicKey, hPrivateKey, CKM_SHA512, CKG_MGF1_SHA512);
+}

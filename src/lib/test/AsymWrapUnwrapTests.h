@@ -41,10 +41,12 @@ class AsymWrapUnwrapTests : public TestsBase
 {
 	CPPUNIT_TEST_SUITE(AsymWrapUnwrapTests);
 	CPPUNIT_TEST(testRsaWrapUnwrap);
+	CPPUNIT_TEST(testRsaAesKeyWrapOaepHash);
 	CPPUNIT_TEST_SUITE_END();
 
 public:
 	void testRsaWrapUnwrap();
+	void testRsaAesKeyWrapOaepHash();
 
 protected:
 	CK_RV generateAesKey(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE &hKey);
@@ -53,6 +55,7 @@ protected:
 
 private:
 	void rsaWrapUnwrapPvt(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hPublicKey, CK_OBJECT_HANDLE hPrivateKey);
+	void rsaAesKeyWrapOaepHash(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hPublicKey, CK_OBJECT_HANDLE hPrivateKey, CK_MECHANISM_TYPE hashAlg, CK_RSA_PKCS_MGF_TYPE mgf);
 };
 
 #endif // !_SOFTHSM_V2_ASYMWRAPUNWRAPTESTS_H
