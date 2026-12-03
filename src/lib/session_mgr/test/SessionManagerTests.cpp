@@ -258,3 +258,63 @@ void SessionManagerTests::testSessionInfo()
 	rv = sessionManager.closeSession(hSession);
 	CPPUNIT_ASSERT(rv == CKR_OK);
 }
+
+void SessionManagerTests::testPrivateOperation()
+{
+	// Create an empty object store
+#ifndef _WIN32
+	ObjectStore store("./testdir", DEFAULT_UMASK);
+#else
+	ObjectStore store(".\\testdir", DEFAULT_UMASK);
+#endif
+
+	// Create the managers
+	SlotManager slotManager(&store);
+	SessionManager sessionManager;
+
+	// Get a slot
+	CK_SLOT_ID slotID = 0;
+	Slot* slot = slotManager.getSlot(slotID);
+
+	// Initialize the token
+	ByteString soPIN((unsigned char*)"1234", 4);
+	ByteString userPIN((unsigned char*)"1234", 4);
+	CK_UTF8CHAR label[33] = "My test token                   ";
+	CPPUNIT_ASSERT(slot->initToken(soPIN, label) == CKR_OK);
+	CPPUNIT_ASSERT(slot->getToken()->loginSO(soPIN) == CKR_OK);
+	CPPUNIT_ASSERT(slot->getToken()->initUserPIN(userPIN) == CKR_OK);
+	slot->getToken()->logout();
+
+	// Get a session
+	Token* token = slot->getToken();
+	CK_SESSION_HANDLE hSession;
+	CPPUNIT_ASSERT(sessionManager.openSession(slot, CKF_SERIAL_SESSION, NULL_PTR, NULL_PTR, &hSession) == CKR_OK);
+	Session* session = sessionManager.getSession(hSession);
+	CPPUNIT_ASSERT(session != NULL);
+
+	// An operation without a private object survives a logout
+	CPPUNIT_ASSERT(token->loginUser(userPIN) == CKR_OK);
+	session->setOpType(SESSION_OP_VERIFY);
+	token->logout();
+	CPPUNIT_ASSERT(session->getOpType() == SESSION_OP_VERIFY);
+	session->resetOp();
+
+	// An operation with a private object ends with it
+	CPPUNIT_ASSERT(token->loginUser(userPIN) == CKR_OK);
+	session->setOpType(SESSION_OP_SIGN);
+	session->setPrivateOp(token->getLogoutCount());
+	CPPUNIT_ASSERT(session->getOpType() == SESSION_OP_SIGN);
+	token->logout();
+	CPPUNIT_ASSERT(session->getOpType() == SESSION_OP_NONE);
+
+	// Also when the logout came while the operation was being set up
+	CPPUNIT_ASSERT(token->loginUser(userPIN) == CKR_OK);
+	unsigned long logoutCount = token->getLogoutCount();
+	token->logout();
+	CPPUNIT_ASSERT(token->loginUser(userPIN) == CKR_OK);
+	session->setOpType(SESSION_OP_SIGN);
+	session->setPrivateOp(logoutCount);
+	CPPUNIT_ASSERT(session->getOpType() == SESSION_OP_NONE);
+
+	CPPUNIT_ASSERT(sessionManager.closeSession(hSession) == CKR_OK);
+}
