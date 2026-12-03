@@ -20,6 +20,7 @@ class MLKEMTests : public CppUnit::TestFixture
 	CPPUNIT_TEST_SUITE(MLKEMTests);
 	CPPUNIT_TEST(testKeyGeneration);
 	CPPUNIT_TEST(testSerialisation);
+	CPPUNIT_TEST(testDeserialisationLengths);
 	CPPUNIT_TEST(testPKCS8);
 	CPPUNIT_TEST(testEncapsulation);
 	CPPUNIT_TEST(testEncapsulationDecapsulation);
@@ -29,6 +30,7 @@ public:
 	MLKEMTests() : mlKEM(NULL) {}
 	void testKeyGeneration();
 	void testSerialisation();
+	void testDeserialisationLengths();
 	void testPKCS8();
 	void testEncapsulation();
 	void testEncapsulationDecapsulation();
