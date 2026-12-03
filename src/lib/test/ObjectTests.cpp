@@ -1655,6 +1655,20 @@ void ObjectTests::testFindObjects()
 	CPPUNIT_ASSERT_EQUAL(CKR_OK, rv);
 	CPPUNIT_ASSERT(2 == ulObjectCount);
 	rv = CRYPTOKI_F_PTR( C_FindObjectsFinal(hSessionRW) );
+
+	// Issue #904: a byte string value with a length but no buffer matches
+	// nothing, and must not be read, even when an object has a value of
+	// that length
+	CK_ATTRIBUTE nullValue[] = {
+		{ CKA_LABEL, NULL_PTR, strlen(pLabel) }
+	};
+	rv = CRYPTOKI_F_PTR( C_FindObjectsInit(hSessionRW,&nullValue[0],1) );
+	CPPUNIT_ASSERT_EQUAL(CKR_OK, rv);
+	rv = CRYPTOKI_F_PTR( C_FindObjects(hSessionRW,&hObjects[0],16,&ulObjectCount) );
+	CPPUNIT_ASSERT_EQUAL(CKR_OK, rv);
+	CPPUNIT_ASSERT(0 == ulObjectCount);
+	rv = CRYPTOKI_F_PTR( C_FindObjectsFinal(hSessionRW) );
+	CPPUNIT_ASSERT_EQUAL(CKR_OK, rv);
 }
 
 
