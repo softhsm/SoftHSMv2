@@ -89,7 +89,8 @@ CK_RV SignVerifyTests::generateRSA(CK_SESSION_HANDLE hSession, CK_BBOOL bTokenPu
 		{ CKA_ID, &id[0], sizeof(id) },
 		{ CKA_KEY_TYPE, &keyType, sizeof(keyType) },
 		{ CKA_SIGN, &bTrue, sizeof(bTrue) },
-		{ CKA_DECRYPT, &bFalse, sizeof(bFalse) },
+		// CKM_RSA_X_509 signing is raw RSA decryption and needs CKA_DECRYPT
+		{ CKA_DECRYPT, &bTrue, sizeof(bTrue) },
 		{ CKA_UNWRAP, &bFalse, sizeof(bFalse) },
 		{ CKA_SENSITIVE, &bTrue, sizeof(bTrue) },
 		{ CKA_TOKEN, &bTokenPrk, sizeof(bTokenPrk) },
@@ -2349,6 +2350,57 @@ void SignVerifyTests::testRsaRawDataTooLong()
 	ulSignatureLen = sizeof(signature);
 	rv = CRYPTOKI_F_PTR( C_Sign(hSession, data, k, signature, &ulSignatureLen) );
 	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	CRYPTOKI_F_PTR( C_Logout(hSession) );
+	CRYPTOKI_F_PTR( C_CloseSession(hSession) );
+}
+
+// Issue #906: a raw RSA signature is RSA decryption, so CKM_RSA_X_509
+// signing needs CKA_DECRYPT. Hash-and-sign mechanisms do not.
+void SignVerifyTests::testRsaRawSignRequiresDecrypt()
+{
+	CK_RV rv;
+	CK_SESSION_HANDLE hSession;
+
+	// Just make sure that we finalize any previous tests
+	CRYPTOKI_F_PTR( C_Finalize(NULL_PTR) );
+
+	rv = CRYPTOKI_F_PTR( C_Initialize(NULL_PTR) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	rv = CRYPTOKI_F_PTR( C_OpenSession(m_initializedTokenSlotID, CKF_SERIAL_SESSION | CKF_RW_SESSION, NULL_PTR, NULL_PTR, &hSession) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	rv = CRYPTOKI_F_PTR( C_Login(hSession, CKU_USER, m_userPin1, m_userPin1Length) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	CK_OBJECT_HANDLE hPuk = CK_INVALID_HANDLE, hPrk = CK_INVALID_HANDLE;
+	rv = generateRSA(hSession, IN_SESSION, IS_PUBLIC, IN_SESSION, IS_PUBLIC, hPuk, hPrk);
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	// Make the private key sign-only
+	CK_BBOOL bFalse = CK_FALSE;
+	CK_BBOOL bTrue = CK_TRUE;
+	CK_ATTRIBUTE noDecrypt[] = { { CKA_DECRYPT, &bFalse, sizeof(bFalse) } };
+	rv = CRYPTOKI_F_PTR( C_SetAttributeValue(hSession, hPrk, noDecrypt, 1) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	CK_MECHANISM raw = { CKM_RSA_X_509, NULL_PTR, 0 };
+	rv = CRYPTOKI_F_PTR( C_DecryptInit(hSession, &raw, hPrk) );
+	CPPUNIT_ASSERT(rv == CKR_KEY_FUNCTION_NOT_PERMITTED);
+	rv = CRYPTOKI_F_PTR( C_SignInit(hSession, &raw, hPrk) );
+	CPPUNIT_ASSERT(rv == CKR_KEY_FUNCTION_NOT_PERMITTED);
+
+	// Padded signatures do not need CKA_DECRYPT
+	signVerifySingle(CKM_RSA_PKCS, hSession, hPuk, hPrk);
+	signVerifySingle(CKM_SHA256_RSA_PKCS, hSession, hPuk, hPrk);
+	signVerifyMulti(CKM_SHA256_RSA_PKCS, hSession, hPuk, hPrk);
+
+	// With CKA_DECRYPT the raw signature is allowed again
+	CK_ATTRIBUTE decrypt[] = { { CKA_DECRYPT, &bTrue, sizeof(bTrue) } };
+	rv = CRYPTOKI_F_PTR( C_SetAttributeValue(hSession, hPrk, decrypt, 1) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	signVerifySingle(CKM_RSA_X_509, hSession, hPuk, hPrk);
 
 	CRYPTOKI_F_PTR( C_Logout(hSession) );
 	CRYPTOKI_F_PTR( C_CloseSession(hSession) );
