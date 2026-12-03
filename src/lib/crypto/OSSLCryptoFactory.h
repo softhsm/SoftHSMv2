@@ -42,7 +42,7 @@
 #include "RNG.h"
 #include <memory>
 #include <openssl/conf.h>
-#if !defined(WITHOUT_OPENSSL_ENGINES) && !defined(OPENSSL_NO_ENGINES)
+#if !defined(WITHOUT_OPENSSL_ENGINES) && !defined(OPENSSL_NO_ENGINE)
 #define WITH_ENGINES 1
 #include <openssl/engine.h>
 #endif
