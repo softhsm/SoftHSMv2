@@ -1848,6 +1848,7 @@ CK_RV SoftHSM::C_Login(CK_SESSION_HANDLE hSession, CK_USER_TYPE userType, CK_UTF
 			break;
 		case CKU_CONTEXT_SPECIFIC:
 			// Check if re-authentication is required
+			if (session->getOpType() == SESSION_OP_NONE) return CKR_OPERATION_NOT_INITIALIZED;
 			if (!session->getReAuthentication()) return CKR_OPERATION_NOT_INITIALIZED;
 
 			// Re-authenticate
@@ -2509,6 +2510,9 @@ CK_RV SoftHSM::SymEncryptInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMech
 	Token* token = session->getToken();
 	if (token == NULL) return CKR_GENERAL_ERROR;
 
+	// A logout from here on ends the operation
+	unsigned long logoutCount = token->getLogoutCount();
+
 	// Check the key handle.
 	OSObjectRef key = handleManager->getObject(hKey);
 	if (key == NULL_PTR || !key->isValid()) return CKR_OBJECT_HANDLE_INVALID;
@@ -2790,6 +2794,7 @@ CK_RV SoftHSM::SymEncryptInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMech
 	}
 
 	session->setOpType(SESSION_OP_ENCRYPT);
+	if (isPrivate) session->setPrivateOp(logoutCount);
 	session->setSymmetricCryptoOp(cipher);
 	session->setAllowMultiPartOp(true);
 	session->setAllowSinglePartOp(true);
@@ -2815,6 +2820,9 @@ CK_RV SoftHSM::AsymEncryptInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMec
 	// Get the token
 	Token* token = session->getToken();
 	if (token == NULL) return CKR_GENERAL_ERROR;
+
+	// A logout from here on ends the operation
+	unsigned long logoutCount = token->getLogoutCount();
 
 	// Check the key handle.
 	OSObjectRef key = handleManager->getObject(hKey);
@@ -2917,6 +2925,7 @@ CK_RV SoftHSM::AsymEncryptInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMec
 	}
 
 	session->setOpType(SESSION_OP_ENCRYPT);
+	if (isPrivate) session->setPrivateOp(logoutCount);
 	session->setAsymmetricCryptoOp(asymCrypto);
 	session->setMechanism(mechanism);
 	session->setAllowMultiPartOp(false);
@@ -3329,6 +3338,9 @@ CK_RV SoftHSM::SymDecryptInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMech
 	Token* token = session->getToken();
 	if (token == NULL) return CKR_GENERAL_ERROR;
 
+	// A logout from here on ends the operation
+	unsigned long logoutCount = token->getLogoutCount();
+
 	// Check if we have another operation
 	if (session->getOpType() != SESSION_OP_NONE) return CKR_OPERATION_ACTIVE;
 
@@ -3614,6 +3626,7 @@ CK_RV SoftHSM::SymDecryptInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMech
 	}
 
 	session->setOpType(SESSION_OP_DECRYPT);
+	if (isPrivate) session->setPrivateOp(logoutCount);
 	session->setSymmetricCryptoOp(cipher);
 	session->setAllowMultiPartOp(true);
 	session->setAllowSinglePartOp(true);
@@ -3636,6 +3649,9 @@ CK_RV SoftHSM::AsymDecryptInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMec
 	// Get the token
 	Token* token = session->getToken();
 	if (token == NULL) return CKR_GENERAL_ERROR;
+
+	// A logout from here on ends the operation
+	unsigned long logoutCount = token->getLogoutCount();
 
 	// Check if we have another operation
 	if (session->getOpType() != SESSION_OP_NONE) return CKR_OPERATION_ACTIVE;
@@ -3746,6 +3762,7 @@ CK_RV SoftHSM::AsymDecryptInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMec
 		mechanismParam = rsaOaepMechanismParam;
 	}
 	session->setOpType(SESSION_OP_DECRYPT);
+	if (isPrivate) session->setPrivateOp(logoutCount);
 	session->setAsymmetricCryptoOp(asymCrypto);
 	session->setMechanism(mechanism);
 	session->setAllowMultiPartOp(false);
@@ -4471,6 +4488,9 @@ CK_RV SoftHSM::MacSignInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechani
 	Token* token = session->getToken();
 	if (token == NULL) return CKR_GENERAL_ERROR;
 
+	// A logout from here on ends the operation
+	unsigned long logoutCount = token->getLogoutCount();
+
 	// Check the key handle.
 	OSObjectRef key = handleManager->getObject(hKey);
 	if (key == NULL_PTR || !key->isValid()) return CKR_OBJECT_HANDLE_INVALID;
@@ -4623,6 +4643,7 @@ CK_RV SoftHSM::MacSignInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechani
 	}
 
 	session->setOpType(SESSION_OP_SIGN);
+	if (isPrivate) session->setPrivateOp(logoutCount);
 	session->setMacOp(mac);
 	session->setAllowMultiPartOp(true);
 	session->setAllowSinglePartOp(true);
@@ -4649,6 +4670,9 @@ CK_RV SoftHSM::AsymSignInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechan
 	// Get the token
 	Token* token = session->getToken();
 	if (token == NULL) return CKR_GENERAL_ERROR;
+
+	// A logout from here on ends the operation
+	unsigned long logoutCount = token->getLogoutCount();
 
 	// Check the key handle.
 	OSObjectRef key = handleManager->getObject(hKey);
@@ -5411,6 +5435,7 @@ CK_RV SoftHSM::AsymSignInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechan
 	}
 
 	session->setOpType(SESSION_OP_SIGN);
+	if (isPrivate) session->setPrivateOp(logoutCount);
 	session->setAsymmetricCryptoOp(asymCrypto);
 	session->setMechanism(mechanism);
 	session->setMechanismParam(mechanismParam);
@@ -5841,6 +5866,9 @@ CK_RV SoftHSM::MacVerifyInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMecha
 	Token* token = session->getToken();
 	if (token == NULL) return CKR_GENERAL_ERROR;
 
+	// A logout from here on ends the operation
+	unsigned long logoutCount = token->getLogoutCount();
+
 	// Check the key handle.
 	OSObjectRef key = handleManager->getObject(hKey);
 	if (key == NULL_PTR || !key->isValid()) return CKR_OBJECT_HANDLE_INVALID;
@@ -5993,6 +6021,7 @@ CK_RV SoftHSM::MacVerifyInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMecha
 	}
 
 	session->setOpType(SESSION_OP_VERIFY);
+	if (isPrivate) session->setPrivateOp(logoutCount);
 	session->setMacOp(mac);
 	session->setAllowMultiPartOp(true);
 	session->setAllowSinglePartOp(true);
@@ -6019,6 +6048,9 @@ CK_RV SoftHSM::AsymVerifyInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMech
 	// Get the token
 	Token* token = session->getToken();
 	if (token == NULL) return CKR_GENERAL_ERROR;
+
+	// A logout from here on ends the operation
+	unsigned long logoutCount = token->getLogoutCount();
 
 	// Check the key handle.
 	OSObjectRef key = handleManager->getObject(hKey);
@@ -6759,6 +6791,7 @@ CK_RV SoftHSM::AsymVerifyInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMech
 	}
 
 	session->setOpType(SESSION_OP_VERIFY);
+	if (isPrivate) session->setPrivateOp(logoutCount);
 	session->setAsymmetricCryptoOp(asymCrypto);
 	session->setMechanism(mechanism);
 	session->setMechanismParam(mechanismParam);
