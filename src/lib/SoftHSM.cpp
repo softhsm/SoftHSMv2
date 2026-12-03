@@ -2691,6 +2691,7 @@ CK_RV SoftHSM::SymEncryptInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMech
 	}
 
 	session->setOpType(SESSION_OP_ENCRYPT);
+	if (isPrivate) session->setPrivateOp();
 	session->setSymmetricCryptoOp(cipher);
 	session->setAllowMultiPartOp(true);
 	session->setAllowSinglePartOp(true);
@@ -2818,6 +2819,7 @@ CK_RV SoftHSM::AsymEncryptInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMec
 	}
 
 	session->setOpType(SESSION_OP_ENCRYPT);
+	if (isPrivate) session->setPrivateOp();
 	session->setAsymmetricCryptoOp(asymCrypto);
 	session->setMechanism(mechanism);
 	session->setAllowMultiPartOp(false);
@@ -3469,6 +3471,7 @@ CK_RV SoftHSM::SymDecryptInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMech
 	}
 
 	session->setOpType(SESSION_OP_DECRYPT);
+	if (isPrivate) session->setPrivateOp();
 	session->setSymmetricCryptoOp(cipher);
 	session->setAllowMultiPartOp(true);
 	session->setAllowSinglePartOp(true);
@@ -3601,6 +3604,7 @@ CK_RV SoftHSM::AsymDecryptInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMec
 		mechanismParam = rsaOaepMechanismParam;
 	}
 	session->setOpType(SESSION_OP_DECRYPT);
+	if (isPrivate) session->setPrivateOp();
 	session->setAsymmetricCryptoOp(asymCrypto);
 	session->setMechanism(mechanism);
 	session->setAllowMultiPartOp(false);
@@ -4478,6 +4482,7 @@ CK_RV SoftHSM::MacSignInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechani
 	}
 
 	session->setOpType(SESSION_OP_SIGN);
+	if (isPrivate) session->setPrivateOp();
 	session->setMacOp(mac);
 	session->setAllowMultiPartOp(true);
 	session->setAllowSinglePartOp(true);
@@ -5259,6 +5264,7 @@ CK_RV SoftHSM::AsymSignInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechan
 	}
 
 	session->setOpType(SESSION_OP_SIGN);
+	if (isPrivate) session->setPrivateOp();
 	session->setAsymmetricCryptoOp(asymCrypto);
 	session->setMechanism(mechanism);
 	session->setMechanismParam(mechanismParam);
@@ -5841,6 +5847,7 @@ CK_RV SoftHSM::MacVerifyInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMecha
 	}
 
 	session->setOpType(SESSION_OP_VERIFY);
+	if (isPrivate) session->setPrivateOp();
 	session->setMacOp(mac);
 	session->setAllowMultiPartOp(true);
 	session->setAllowSinglePartOp(true);
@@ -6607,6 +6614,7 @@ CK_RV SoftHSM::AsymVerifyInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMech
 	}
 
 	session->setOpType(SESSION_OP_VERIFY);
+	if (isPrivate) session->setPrivateOp();
 	session->setAsymmetricCryptoOp(asymCrypto);
 	session->setMechanism(mechanism);
 	session->setMechanismParam(mechanismParam);

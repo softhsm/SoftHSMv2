@@ -75,6 +75,10 @@ public:
 	// Logout any user on this token;
 	void logout();
 
+	// Number of logouts so far; an operation started before a logout must not
+	// continue after it, even if a user has logged in again since
+	unsigned long getLogoutCount();
+
 	// Change PIN
 	CK_RV setSOPIN(ByteString& oldPIN, ByteString& newPIN);
 	CK_RV setUserPIN(ByteString& oldPIN, ByteString& newPIN);
@@ -104,6 +108,9 @@ private:
 
 	// The secure data manager for this token
 	SecureDataManager* sdm;
+
+	// Incremented on every logout
+	unsigned long logoutCount;
 
 	Mutex* tokenMutex;
 };
