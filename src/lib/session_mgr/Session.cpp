@@ -43,6 +43,8 @@ Session::Session(Slot* inSlot, bool inIsReadWrite, CK_VOID_PTR inPApplication, C
 	pApplication = inPApplication;
 	notify = inNotify;
 	operation = SESSION_OP_NONE;
+	privateOp = false;
+	privateOpLogoutCount = 0;
 	findOp = NULL;
 	digestOp = NULL;
 	hashAlgo = HashAlgo::Unknown;
@@ -71,6 +73,8 @@ Session::Session()
 	pApplication = NULL;
 	notify = NULL;
 	operation = SESSION_OP_NONE;
+	privateOp = false;
+	privateOpLogoutCount = 0;
 	findOp = NULL;
 	digestOp = NULL;
 	hashAlgo = HashAlgo::Unknown;
@@ -180,7 +184,26 @@ void Session::setOpType(int inOperation)
 // Get the operation type
 int Session::getOpType()
 {
+	// [PKCS#11 v3.2, C_Logout] Handles to private objects become invalid on
+	// logout. An operation started with a private key ends with it, so that
+	// it cannot be finished in a public session or after a later login.
+	// The reset is done here, by the thread using this session, and not by
+	// C_Logout, which may run in another thread on another session.
+	if (privateOp && token != NULL && token->getLogoutCount() != privateOpLogoutCount)
+	{
+		resetOp();
+	}
+
 	return operation;
+}
+
+// Mark the current operation as using a private object
+void Session::setPrivateOp()
+{
+	if (token == NULL) return;
+
+	privateOp = true;
+	privateOpLogoutCount = token->getLogoutCount();
 }
 
 // Reset the operations
@@ -245,6 +268,7 @@ void Session::resetOp()
 	}
 
 	operation = SESSION_OP_NONE;
+	privateOp = false;
 	reAuthentication = false;
 }
 

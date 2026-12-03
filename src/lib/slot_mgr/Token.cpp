@@ -44,6 +44,7 @@
 Token::Token()
 {
 	tokenMutex = MutexFactory::i()->getMutex();
+	logoutCount = 0;
 
 	token = NULL;
 	sdm = NULL;
@@ -54,6 +55,7 @@ Token::Token()
 Token::Token(ObjectStoreToken* inToken)
 {
 	tokenMutex = MutexFactory::i()->getMutex();
+	logoutCount = 0;
 
 	token = inToken;
 
@@ -249,6 +251,16 @@ void Token::logout()
 	if (sdm == NULL) return;
 
 	sdm->logout();
+	logoutCount++;
+}
+
+// Number of logouts so far
+unsigned long Token::getLogoutCount()
+{
+	// Lock access to the token
+	MutexLocker lock(tokenMutex);
+
+	return logoutCount;
 }
 
 // Change SO PIN

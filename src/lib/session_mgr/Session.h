@@ -79,6 +79,10 @@ public:
 	void setOpType(int inOperation);
 	void resetOp();
 
+	// Mark the current operation as using a private object. It is reset by
+	// getOpType() once the token has been logged out.
+	void setPrivateOp();
+
 	// Find
 	void setFindOp(FindOperation *inFindOp);
 	FindOperation *getFindOp();
@@ -146,6 +150,10 @@ private:
 
 	// Operations
 	int operation;
+
+	// The operation uses a private object, and the token logout count when it started
+	bool privateOp;
+	unsigned long privateOpLogoutCount;
 
 	// Find
 	FindOperation *findOp;
