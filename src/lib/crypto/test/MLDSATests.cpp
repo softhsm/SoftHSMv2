@@ -127,6 +127,72 @@ void MLDSATests::testSerialisation()
 	}
 }
 
+static ByteString filledBytes(size_t len, unsigned char fill)
+{
+	ByteString b;
+	b.resize(len);
+	for (size_t i = 0; i < len; i++)
+	{
+		b[i] = fill;
+	}
+	return b;
+}
+
+void MLDSATests::testDeserialisationLengths()
+{
+	const size_t valueLengths[] = { MLDSAParameters::ML_DSA_44_PRIV_LENGTH, MLDSAParameters::ML_DSA_65_PRIV_LENGTH, MLDSAParameters::ML_DSA_87_PRIV_LENGTH };
+	const size_t seedLen = MLDSAParameters::ML_DSA_SEED_LENGTH;
+	const size_t seedLengths[] = { 0, 1, seedLen - 1, seedLen, seedLen + 1 };
+
+	for (size_t valueLen : valueLengths)
+	{
+		for (size_t len : seedLengths)
+		{
+			ByteString serialised = filledBytes(len, 0x5a).serialise() + filledBytes(valueLen, 0xa5).serialise();
+			MLDSAPrivateKey* priv = (MLDSAPrivateKey*) mldsa->newPrivateKey();
+			CPPUNIT_ASSERT(priv != NULL);
+			CPPUNIT_ASSERT(priv->deserialise(serialised) == (len == seedLen));
+			mldsa->recyclePrivateKey(priv);
+		}
+	}
+
+	// A valid seed with an unsupported value length is rejected
+	ByteString goodSeed = filledBytes(seedLen, 0x5a);
+	std::vector<size_t> badValueLengths = { 0, 1 };
+	for (size_t valueLen : valueLengths)
+	{
+		badValueLengths.push_back(valueLen - 1);
+		badValueLengths.push_back(valueLen + 1);
+	}
+	for (size_t len : badValueLengths)
+	{
+		ByteString serialised = goodSeed.serialise() + filledBytes(len, 0xa5).serialise();
+		MLDSAPrivateKey* badValueKey = (MLDSAPrivateKey*) mldsa->newPrivateKey();
+		CPPUNIT_ASSERT(!badValueKey->deserialise(serialised));
+		mldsa->recyclePrivateKey(badValueKey);
+	}
+
+	// One-byte components are rejected
+	ByteString tiny = filledBytes(1, 0x01).serialise() + filledBytes(1, 0x02).serialise();
+	MLDSAPrivateKey* priv = (MLDSAPrivateKey*) mldsa->newPrivateKey();
+	CPPUNIT_ASSERT(!priv->deserialise(tiny));
+
+	// A failed deserialisation leaves a previously valid key unchanged
+	ByteString seed = filledBytes(seedLen, 0x11);
+	ByteString value = filledBytes(valueLengths[0], 0x22);
+	ByteString valid = seed.serialise() + value.serialise();
+	CPPUNIT_ASSERT(priv->deserialise(valid));
+	ByteString invalid = filledBytes(seedLen - 1, 0x33).serialise() + filledBytes(valueLengths[1], 0x44).serialise();
+	CPPUNIT_ASSERT(!priv->deserialise(invalid));
+	CPPUNIT_ASSERT(priv->getSeed() == seed);
+	CPPUNIT_ASSERT(priv->getValue() == value);
+	ByteString badValue = goodSeed.serialise() + filledBytes(valueLengths[1] + 1, 0x55).serialise();
+	CPPUNIT_ASSERT(!priv->deserialise(badValue));
+	CPPUNIT_ASSERT(priv->getSeed() == seed);
+	CPPUNIT_ASSERT(priv->getValue() == value);
+	mldsa->recyclePrivateKey(priv);
+}
+
 void MLDSATests::testPKCS8()
 {
 	for (const unsigned long parameterSet : allParameterSets)

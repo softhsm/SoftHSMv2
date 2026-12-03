@@ -60,6 +60,9 @@ public:
 	static const unsigned long ML_KEM_768_PRIV_LENGTH = 2400;
 	static const unsigned long ML_KEM_1024_PRIV_LENGTH = 3168;
 
+	// Length of the private key seed (d || z, FIPS 203)
+	static const unsigned long ML_KEM_SEED_LENGTH = 64;
+
 	static const unsigned long ML_KEM_512_PUB_LENGTH = 800;
 	static const unsigned long ML_KEM_768_PUB_LENGTH = 1184;
 	static const unsigned long ML_KEM_1024_PUB_LENGTH = 1568;
