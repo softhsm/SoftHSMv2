@@ -1716,6 +1716,90 @@ void SymmetricAlgorithmTests::aesWrapUnwrapED(CK_MECHANISM_TYPE mechanismType, C
 }
 #endif
 
+// Encrypt 32 zero bytes with AES-GCM; returns the C_EncryptInit/C_Encrypt result
+static CK_RV gcmEncryptZeros(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hKey, CK_BYTE_PTR pIv, CK_ULONG ulIvLen, CK_BYTE out[48])
+{
+	CK_BYTE plain[32] = { 0 };
+	CK_ULONG outLen = 48;
+	CK_GCM_PARAMS params = { pIv, ulIvLen, ulIvLen*8, NULL_PTR, 0, 16*8 };
+	CK_MECHANISM mechanism = { CKM_AES_GCM, &params, sizeof(params) };
+	CK_RV rv = CRYPTOKI_F_PTR( C_EncryptInit(hSession, &mechanism, hKey) );
+	if (rv != CKR_OK) return rv;
+	return CRYPTOKI_F_PTR( C_Encrypt(hSession, plain, sizeof(plain), out, &outLen) );
+}
+
+// Decrypt the 48-byte output of gcmEncryptZeros; returns the C_DecryptInit/C_Decrypt result
+static CK_RV gcmDecrypt(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hKey, CK_BYTE_PTR pIv, CK_ULONG ulIvLen, CK_BYTE in[48])
+{
+	CK_BYTE plain[48];
+	CK_ULONG plainLen = sizeof(plain);
+	CK_GCM_PARAMS params = { pIv, ulIvLen, ulIvLen*8, NULL_PTR, 0, 16*8 };
+	CK_MECHANISM mechanism = { CKM_AES_GCM, &params, sizeof(params) };
+	CK_RV rv = CRYPTOKI_F_PTR( C_DecryptInit(hSession, &mechanism, hKey) );
+	if (rv != CKR_OK) return rv;
+	return CRYPTOKI_F_PTR( C_Decrypt(hSession, in, 48, plain, &plainLen) );
+}
+
+void SymmetricAlgorithmTests::testAesGcmLongIv()
+{
+	CK_RV rv;
+	CK_SESSION_HANDLE hSessionRO;
+
+	// Just make sure that we finalize any previous tests
+	CRYPTOKI_F_PTR( C_Finalize(NULL_PTR) );
+
+	// Initialize the library and start the test.
+	rv = CRYPTOKI_F_PTR( C_Initialize(NULL_PTR) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	// Open read-only session
+	rv = CRYPTOKI_F_PTR( C_OpenSession(m_initializedTokenSlotID, CKF_SERIAL_SESSION, NULL_PTR, NULL_PTR, &hSessionRO) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	// Login USER into the session so we can create a private object
+	rv = CRYPTOKI_F_PTR( C_Login(hSessionRO,CKU_USER,m_userPin1,m_userPin1Length) );
+	CPPUNIT_ASSERT(rv==CKR_OK);
+
+	CK_OBJECT_HANDLE hKey = CK_INVALID_HANDLE;
+	rv = generateAesKey(hSessionRO,IN_SESSION,IS_PUBLIC,hKey);
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	// Two IVs that differ only after the first 12 bytes must give different
+	// output. If the whole IV is not used (issue #939) they would collide.
+	const CK_ULONG ivLens[] = { 13, 128, 129, 256 };
+	for (size_t i = 0; i < sizeof(ivLens)/sizeof(ivLens[0]); i++)
+	{
+		CK_BYTE ivA[256], ivB[256];
+		memset(ivA, 0xA5, sizeof(ivA));
+		memcpy(ivB, ivA, sizeof(ivB));
+		ivB[ivLens[i] - 1] ^= 0xFF;
+
+		CK_BYTE outA[48], outB[48];
+		rv = gcmEncryptZeros(hSessionRO, hKey, ivA, ivLens[i], outA);
+		if (rv != CKR_OK)
+		{
+			// Only allowed above the 128-byte OpenSSL 3 limit
+			CPPUNIT_ASSERT(ivLens[i] > 128);
+			CPPUNIT_ASSERT_EQUAL( (CK_RV)CKR_MECHANISM_INVALID, rv );
+
+			// Decryption must refuse the same IV as well
+			CK_GCM_PARAMS params = { ivA, ivLens[i], ivLens[i]*8, NULL_PTR, 0, 16*8 };
+			CK_MECHANISM mechanism = { CKM_AES_GCM, &params, sizeof(params) };
+			rv = CRYPTOKI_F_PTR( C_DecryptInit(hSessionRO, &mechanism, hKey) );
+			CPPUNIT_ASSERT_EQUAL( (CK_RV)CKR_MECHANISM_INVALID, rv );
+			continue;
+		}
+		rv = gcmEncryptZeros(hSessionRO, hKey, ivB, ivLens[i], outB);
+		CPPUNIT_ASSERT_EQUAL( (CK_RV)CKR_OK, rv );
+		CPPUNIT_ASSERT(memcmp(outA, outB, sizeof(outA)) != 0);
+
+		// Decryption must also use the whole IV: the output for IV A
+		// decrypts under IV A but not under IV B
+		CPPUNIT_ASSERT_EQUAL( (CK_RV)CKR_OK, gcmDecrypt(hSessionRO, hKey, ivA, ivLens[i], outA) );
+		CPPUNIT_ASSERT( gcmDecrypt(hSessionRO, hKey, ivB, ivLens[i], outA) != CKR_OK );
+	}
+}
+
 void SymmetricAlgorithmTests::testAesEncryptDecrypt()
 {
 	CK_RV rv;
@@ -1815,7 +1899,7 @@ void SymmetricAlgorithmTests::testAesEncryptDecrypt()
 	// IV lengths other than 12 bytes are valid (1 to 256 bytes per PKCS#11)
 	CK_BYTE gcmIvOther[256];
 	memset(gcmIvOther, 0xA5, sizeof(gcmIvOther));
-	const CK_ULONG gcmIvLens[] = { 1, 8, 16, 256 };
+	const CK_ULONG gcmIvLens[] = { 1, 8, 16, 128, 256 };
 	for (size_t i = 0; i < sizeof(gcmIvLens)/sizeof(gcmIvLens[0]); i++)
 	{
 		CK_GCM_PARAMS gcmParamsOtherIv =
@@ -1827,6 +1911,24 @@ void SymmetricAlgorithmTests::testAesEncryptDecrypt()
 			sizeof(gcmAAD),
 			16*8
 		};
+		if (gcmIvLens[i] > 128)
+		{
+			// OpenSSL 3 limits the GCM IV to 128 bytes. The IV must then be
+			// refused cleanly rather than silently truncated; backends that
+			// support it (Botan, OpenSSL 1.1) must still round-trip.
+			CK_MECHANISM probeMech = { CKM_AES_GCM, &gcmParamsOtherIv, sizeof(gcmParamsOtherIv) };
+			CK_RV rv = CRYPTOKI_F_PTR( C_EncryptInit(hSessionRO, &probeMech, hKey) );
+			if (rv != CKR_OK)
+			{
+				CPPUNIT_ASSERT_EQUAL( (CK_RV)CKR_MECHANISM_INVALID, rv );
+				continue;
+			}
+			// Terminate the probe operation
+			CK_BYTE probeIn[1] = { 0 };
+			CK_BYTE probeOut[1 + 16];
+			CK_ULONG probeOutLen = sizeof(probeOut);
+			CPPUNIT_ASSERT_EQUAL( (CK_RV)CKR_OK, CRYPTOKI_F_PTR( C_Encrypt(hSessionRO, probeIn, sizeof(probeIn), probeOut, &probeOutLen) ) );
+		}
 		encryptDecrypt({CKM_AES_GCM,&gcmParamsOtherIv,sizeof(gcmParamsOtherIv)},blockSize,hSessionRO,hKey,blockSize*NR_OF_BLOCKS_IN_TEST);
 	}
 
