@@ -60,6 +60,9 @@ public:
 	static const unsigned long ML_DSA_65_PRIV_LENGTH = 4032;
 	static const unsigned long ML_DSA_87_PRIV_LENGTH = 4896;
 
+	// Length of the private key seed (xi, FIPS 204)
+	static const unsigned long ML_DSA_SEED_LENGTH = 32;
+
 	static const unsigned long ML_DSA_44_PUB_LENGTH = 1312;
 	static const unsigned long ML_DSA_65_PUB_LENGTH = 1952;
 	static const unsigned long ML_DSA_87_PUB_LENGTH = 2592;

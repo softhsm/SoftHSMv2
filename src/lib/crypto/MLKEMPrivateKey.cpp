@@ -94,7 +94,7 @@ bool MLKEMPrivateKey::deserialise(ByteString& serialised)
 	ByteString deserializedValue = ByteString::chainDeserialise(serialised);
 
 	const size_t valueLen = deserializedValue.size();
-	if (deserializedSeed.size() == 0 ||
+	if (deserializedSeed.size() != MLKEMParameters::ML_KEM_SEED_LENGTH ||
 	    (valueLen != MLKEMParameters::ML_KEM_512_PRIV_LENGTH &&
 	     valueLen != MLKEMParameters::ML_KEM_768_PRIV_LENGTH &&
 	     valueLen != MLKEMParameters::ML_KEM_1024_PRIV_LENGTH))

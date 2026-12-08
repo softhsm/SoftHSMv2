@@ -20,6 +20,7 @@ class MLDSATests : public CppUnit::TestFixture
 	CPPUNIT_TEST_SUITE(MLDSATests);
 	CPPUNIT_TEST(testKeyGeneration);
 	CPPUNIT_TEST(testSerialisation);
+	CPPUNIT_TEST(testDeserialisationLengths);
 	CPPUNIT_TEST(testPKCS8);
 	CPPUNIT_TEST(testMechanismParametersLifetime);
 	CPPUNIT_TEST(testSigningVerifying);
@@ -54,6 +55,7 @@ public:
 	MLDSATests() : mldsa(NULL) {}
 	void testKeyGeneration();
 	void testSerialisation();
+	void testDeserialisationLengths();
 	void testPKCS8();
 	void testMechanismParametersLifetime();
 	void testSigningVerifying();

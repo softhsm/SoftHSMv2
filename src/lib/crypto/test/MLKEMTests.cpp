@@ -129,6 +129,72 @@ void MLKEMTests::testSerialisation()
 	}
 }
 
+static ByteString filledBytes(size_t len, unsigned char fill)
+{
+	ByteString b;
+	b.resize(len);
+	for (size_t i = 0; i < len; i++)
+	{
+		b[i] = fill;
+	}
+	return b;
+}
+
+void MLKEMTests::testDeserialisationLengths()
+{
+	const size_t valueLengths[] = { MLKEMParameters::ML_KEM_512_PRIV_LENGTH, MLKEMParameters::ML_KEM_768_PRIV_LENGTH, MLKEMParameters::ML_KEM_1024_PRIV_LENGTH };
+	const size_t seedLen = MLKEMParameters::ML_KEM_SEED_LENGTH;
+	const size_t seedLengths[] = { 0, 1, seedLen - 1, seedLen, seedLen + 1 };
+
+	for (size_t valueLen : valueLengths)
+	{
+		for (size_t len : seedLengths)
+		{
+			ByteString serialised = filledBytes(len, 0x5a).serialise() + filledBytes(valueLen, 0xa5).serialise();
+			MLKEMPrivateKey* priv = (MLKEMPrivateKey*) mlKEM->newPrivateKey();
+			CPPUNIT_ASSERT(priv != NULL);
+			CPPUNIT_ASSERT(priv->deserialise(serialised) == (len == seedLen));
+			mlKEM->recyclePrivateKey(priv);
+		}
+	}
+
+	// A valid seed with an unsupported value length is rejected
+	ByteString goodSeed = filledBytes(seedLen, 0x5a);
+	std::vector<size_t> badValueLengths = { 0, 1 };
+	for (size_t valueLen : valueLengths)
+	{
+		badValueLengths.push_back(valueLen - 1);
+		badValueLengths.push_back(valueLen + 1);
+	}
+	for (size_t len : badValueLengths)
+	{
+		ByteString serialised = goodSeed.serialise() + filledBytes(len, 0xa5).serialise();
+		MLKEMPrivateKey* badValueKey = (MLKEMPrivateKey*) mlKEM->newPrivateKey();
+		CPPUNIT_ASSERT(!badValueKey->deserialise(serialised));
+		mlKEM->recyclePrivateKey(badValueKey);
+	}
+
+	// One-byte components are rejected
+	ByteString tiny = filledBytes(1, 0x01).serialise() + filledBytes(1, 0x02).serialise();
+	MLKEMPrivateKey* priv = (MLKEMPrivateKey*) mlKEM->newPrivateKey();
+	CPPUNIT_ASSERT(!priv->deserialise(tiny));
+
+	// A failed deserialisation leaves a previously valid key unchanged
+	ByteString seed = filledBytes(seedLen, 0x11);
+	ByteString value = filledBytes(valueLengths[0], 0x22);
+	ByteString valid = seed.serialise() + value.serialise();
+	CPPUNIT_ASSERT(priv->deserialise(valid));
+	ByteString invalid = filledBytes(seedLen - 1, 0x33).serialise() + filledBytes(valueLengths[1], 0x44).serialise();
+	CPPUNIT_ASSERT(!priv->deserialise(invalid));
+	CPPUNIT_ASSERT(priv->getSeed() == seed);
+	CPPUNIT_ASSERT(priv->getValue() == value);
+	ByteString badValue = goodSeed.serialise() + filledBytes(valueLengths[1] + 1, 0x55).serialise();
+	CPPUNIT_ASSERT(!priv->deserialise(badValue));
+	CPPUNIT_ASSERT(priv->getSeed() == seed);
+	CPPUNIT_ASSERT(priv->getValue() == value);
+	mlKEM->recyclePrivateKey(priv);
+}
+
 void MLKEMTests::testPKCS8()
 {
 	for (const unsigned long parameterSet : allParameterSets)
