@@ -888,6 +888,148 @@ void DeriveTests::testSymDerive()
 	symDerive(hSessionRW,hKeyAes,hDerive,CKM_AES_CBC_ENCRYPT_DATA,CKK_AES);
 }
 
+// Create a session AES key for use as the CKM_CONCATENATE_BASE_AND_KEY second key
+static CK_RV createSecondKey(CK_SESSION_HANDLE hSession, CK_BBOOL bSensitive, CK_BBOOL bExtractable, CK_BBOOL bDerive,
+			     CK_MECHANISM_TYPE_PTR pAllowed, CK_ULONG ulAllowedLen, CK_BYTE_PTR pValue, CK_ULONG ulValueLen,
+			     CK_OBJECT_HANDLE &hKey)
+{
+	CK_OBJECT_CLASS secretClass = CKO_SECRET_KEY;
+	CK_KEY_TYPE keyType = CKK_AES;
+	CK_BBOOL bFalse = CK_FALSE;
+	CK_ATTRIBUTE keyAttribs[] = {
+		{ CKA_CLASS, &secretClass, sizeof(secretClass) },
+		{ CKA_KEY_TYPE, &keyType, sizeof(keyType) },
+		{ CKA_TOKEN, &bFalse, sizeof(bFalse) },
+		{ CKA_PRIVATE, &bFalse, sizeof(bFalse) },
+		{ CKA_SENSITIVE, &bSensitive, sizeof(bSensitive) },
+		{ CKA_EXTRACTABLE, &bExtractable, sizeof(bExtractable) },
+		{ CKA_DERIVE, &bDerive, sizeof(bDerive) },
+		{ CKA_VALUE, pValue, ulValueLen },
+		{ CKA_ALLOWED_MECHANISMS, pAllowed, ulAllowedLen }
+	};
+	CK_ULONG count = sizeof(keyAttribs) / sizeof(CK_ATTRIBUTE);
+	if (pAllowed == NULL_PTR) count--;	// no CKA_ALLOWED_MECHANISMS
+
+	hKey = CK_INVALID_HANDLE;
+	return CRYPTOKI_F_PTR( C_CreateObject(hSession, keyAttribs, count, &hKey) );
+}
+
+void DeriveTests::testConcatenateBaseAndKeyChecks()
+{
+	// Issue #937: CKM_CONCATENATE_BASE_AND_KEY must apply the base key checks
+	// to the second key as well (class, CKA_DERIVE, CKA_ALLOWED_MECHANISMS),
+	// otherwise a sensitive key can be pulled into a derived key and recovered.
+	CK_RV rv;
+	CK_SESSION_HANDLE hSessionRW;
+
+	// Just make sure that we finalize any previous tests
+	CRYPTOKI_F_PTR( C_Finalize(NULL_PTR) );
+
+	// Initialize the library and start the test.
+	rv = CRYPTOKI_F_PTR( C_Initialize(NULL_PTR) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	// Open read-write session
+	rv = CRYPTOKI_F_PTR( C_OpenSession(m_initializedTokenSlotID, CKF_SERIAL_SESSION | CKF_RW_SESSION, NULL_PTR, NULL_PTR, &hSessionRW) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	// Login USER into the session so we can create private objects
+	rv = CRYPTOKI_F_PTR( C_Login(hSessionRW,CKU_USER,m_userPin1,m_userPin1Length) );
+	CPPUNIT_ASSERT(rv==CKR_OK);
+
+	CK_BBOOL bTrue = CK_TRUE;
+	CK_BBOOL bFalse = CK_FALSE;
+
+	// Readable base key that may derive (value 0102...0a0102...06)
+	CK_OBJECT_HANDLE hBase = CK_INVALID_HANDLE;
+	rv = createAesKey(hSessionRW, IN_SESSION, IS_PUBLIC, bFalse, bTrue, bTrue, hBase);
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	CK_BYTE baseValue[] = {
+		0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a,
+		0x01, 0x02, 0x03, 0x04, 0x05, 0x06
+	};
+
+	CK_BYTE secondValue[16];
+	for (int i = 0; i < 16; i++) secondValue[i] = (CK_BYTE)(0xB0 + i);
+
+	CK_OBJECT_HANDLE hSecond = CK_INVALID_HANDLE;
+	CK_MECHANISM mechanism = { CKM_CONCATENATE_BASE_AND_KEY, &hSecond, sizeof(hSecond) };
+
+	// Template as in the extraction from the issue: the new key takes the
+	// base key plus only the first byte of the second key
+	CK_ULONG shortLen = sizeof(baseValue) + 1;
+	CK_ATTRIBUTE shortAttribs[] = {
+		{ CKA_VALUE_LEN, &shortLen, sizeof(shortLen) },
+		{ CKA_SIGN, &bTrue, sizeof(bTrue) }
+	};
+
+	// 1. Sensitive, unextractable second key without CKA_DERIVE
+	rv = createSecondKey(hSessionRW, bTrue, bFalse, bFalse, NULL_PTR, 0, secondValue, sizeof(secondValue), hSecond);
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	CK_OBJECT_HANDLE hDerive = CK_INVALID_HANDLE;
+	rv = CRYPTOKI_F_PTR( C_DeriveKey(hSessionRW, &mechanism, hBase, shortAttribs, 2, &hDerive) );
+	CPPUNIT_ASSERT(rv == CKR_KEY_FUNCTION_NOT_PERMITTED);
+	CPPUNIT_ASSERT(hDerive == CK_INVALID_HANDLE);
+	rv = CRYPTOKI_F_PTR( C_DestroyObject(hSessionRW, hSecond) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	// 2. Second key with CKA_DERIVE whose CKA_ALLOWED_MECHANISMS leaves the
+	//    mechanism out
+	CK_MECHANISM_TYPE gcmOnly[] = { CKM_AES_GCM };
+	rv = createSecondKey(hSessionRW, bTrue, bFalse, bTrue, gcmOnly, sizeof(gcmOnly), secondValue, sizeof(secondValue), hSecond);
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	hDerive = CK_INVALID_HANDLE;
+	rv = CRYPTOKI_F_PTR( C_DeriveKey(hSessionRW, &mechanism, hBase, shortAttribs, 2, &hDerive) );
+	CPPUNIT_ASSERT(rv == CKR_MECHANISM_INVALID);
+	CPPUNIT_ASSERT(hDerive == CK_INVALID_HANDLE);
+	rv = CRYPTOKI_F_PTR( C_DestroyObject(hSessionRW, hSecond) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+#ifdef WITH_ECC
+	// 3. A private key is not a valid second key, even with CKA_DERIVE
+	CK_OBJECT_HANDLE hEcPuk = CK_INVALID_HANDLE, hEcPrk = CK_INVALID_HANDLE;
+	rv = generateEcKeyPair("P-256", hSessionRW, IN_SESSION, IS_PUBLIC, IN_SESSION, IS_PUBLIC, hEcPuk, hEcPrk);
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	CK_MECHANISM ecMechanism = { CKM_CONCATENATE_BASE_AND_KEY, &hEcPrk, sizeof(hEcPrk) };
+	hDerive = CK_INVALID_HANDLE;
+	rv = CRYPTOKI_F_PTR( C_DeriveKey(hSessionRW, &ecMechanism, hBase, shortAttribs, 2, &hDerive) );
+	CPPUNIT_ASSERT(rv == CKR_KEY_TYPE_INCONSISTENT);
+	CPPUNIT_ASSERT(hDerive == CK_INVALID_HANDLE);
+#endif
+
+	// 4. A second key that may derive and allows the mechanism still works,
+	//    and the result is base || second
+	CK_MECHANISM_TYPE concatOnly[] = { CKM_CONCATENATE_BASE_AND_KEY };
+	rv = createSecondKey(hSessionRW, bFalse, bTrue, bTrue, concatOnly, sizeof(concatOnly), secondValue, sizeof(secondValue), hSecond);
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	CK_ATTRIBUTE fullAttribs[] = {
+		{ CKA_SENSITIVE, &bFalse, sizeof(bFalse) },
+		{ CKA_EXTRACTABLE, &bTrue, sizeof(bTrue) }
+	};
+	hDerive = CK_INVALID_HANDLE;
+	rv = CRYPTOKI_F_PTR( C_DeriveKey(hSessionRW, &mechanism, hBase, fullAttribs, 2, &hDerive) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	CK_BYTE expected[sizeof(baseValue) + sizeof(secondValue)];
+	memcpy(expected, baseValue, sizeof(baseValue));
+	memcpy(expected + sizeof(baseValue), secondValue, sizeof(secondValue));
+	CK_BYTE value[sizeof(expected)];
+	CK_ATTRIBUTE valueAttrib = { CKA_VALUE, value, sizeof(value) };
+	rv = CRYPTOKI_F_PTR( C_GetAttributeValue(hSessionRW, hDerive, &valueAttrib, 1) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	CPPUNIT_ASSERT(valueAttrib.ulValueLen == sizeof(expected));
+	CPPUNIT_ASSERT(memcmp(value, expected, sizeof(expected)) == 0);
+
+	// A second key with CKA_DERIVE and no CKA_ALLOWED_MECHANISMS works too
+	CK_OBJECT_HANDLE hSecondNoList = CK_INVALID_HANDLE;
+	rv = createSecondKey(hSessionRW, bFalse, bTrue, bTrue, NULL_PTR, 0, secondValue, sizeof(secondValue), hSecondNoList);
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	CK_MECHANISM noListMechanism = { CKM_CONCATENATE_BASE_AND_KEY, &hSecondNoList, sizeof(hSecondNoList) };
+	CK_OBJECT_HANDLE hDerive2 = CK_INVALID_HANDLE;
+	rv = CRYPTOKI_F_PTR( C_DeriveKey(hSessionRW, &noListMechanism, hBase, fullAttribs, 2, &hDerive2) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+}
+
 void DeriveTests::testMiscDerivations() {
 #define ASSERT_KEY_IS_NOT_EXTRACTABLE(message, hKey) { \
         CK_BBOOL bCheck;           \
@@ -1064,6 +1206,14 @@ void DeriveTests::testMiscDerivations() {
 	mechanism.mechanism = CKM_CONCATENATE_BASE_AND_KEY;
 	mechanism.pParameter = &hAnotherKey;
 	mechanism.ulParameterLen = sizeof(hAnotherKey);
+
+	// The second key must be allowed to take part in a derivation
+	rv = CRYPTOKI_F_PTR( C_DeriveKey(hSessionRW, &mechanism, hKeyAes,
+									 keyAttribs, 1, &hDerive) );
+	CPPUNIT_ASSERT(rv == CKR_KEY_FUNCTION_NOT_PERMITTED);
+	CK_ATTRIBUTE deriveAttrib = { CKA_DERIVE, &bTrue, sizeof(bTrue) };
+	rv = CRYPTOKI_F_PTR( C_SetAttributeValue(hSessionRW, hAnotherKey, &deriveAttrib, 1) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
 	rv = CRYPTOKI_F_PTR( C_DeriveKey(hSessionRW, &mechanism, hKeyAes,
 									 keyAttribs, 1, &hDerive) );
 	CPPUNIT_ASSERT(rv == CKR_OK);

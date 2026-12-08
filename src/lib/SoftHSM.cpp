@@ -14119,6 +14119,21 @@ CK_RV SoftHSM::deriveSymmetric
 		// Check the key handle.
 		otherKey = handleManager->getObject(*phOtherKey);
 		if (otherKey == NULL_PTR || !otherKey->isValid()) return CKR_OBJECT_HANDLE_INVALID;
+
+		// The second key is used with the mechanism as much as the base key:
+		// apply the same checks C_DeriveKey applies to the base key.
+		CK_RV rvOther = haveRead(session->getState(),
+					 otherKey->getBooleanValue(CKA_TOKEN, false),
+					 otherKey->getBooleanValue(CKA_PRIVATE, true));
+		if (rvOther != CKR_OK)
+			return rvOther;
+		if (otherKey->getUnsignedLongValue(CKA_CLASS, CKO_VENDOR_DEFINED) != CKO_SECRET_KEY)
+			return CKR_KEY_TYPE_INCONSISTENT;
+		if (!otherKey->getBooleanValue(CKA_DERIVE, false))
+			return CKR_KEY_FUNCTION_NOT_PERMITTED;
+		if (!isMechanismPermitted(otherKey, CKM_CONCATENATE_BASE_AND_KEY))
+			return CKR_MECHANISM_INVALID;
+
 		if (otherKey->getBooleanValue(CKA_PRIVATE, true)) {
 			bool bOK = token->decrypt(otherKey->getByteStringValue(CKA_VALUE), data);
 			if (!bOK) return CKR_GENERAL_ERROR;
