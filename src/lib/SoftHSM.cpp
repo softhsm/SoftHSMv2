@@ -5083,6 +5083,13 @@ CK_RV SoftHSM::AsymSignInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechan
 		if (keyType != CKK_RSA)
 			return CKR_KEY_TYPE_INCONSISTENT;
 
+		// A raw RSA signature is the raw RSA private key operation, which is
+		// also RSA decryption. Without this check, CKA_DECRYPT and CKA_UNWRAP
+		// set to false could be bypassed with C_Sign.
+		if (pMechanism->mechanism == CKM_RSA_X_509 &&
+		    !key->getBooleanValue(CKA_DECRYPT, false))
+			return CKR_KEY_FUNCTION_NOT_PERMITTED;
+
 		asymCrypto = CryptoFactory::i()->getAsymmetricAlgorithm(AsymAlgo::RSA);
 		if (asymCrypto == NULL) return CKR_MECHANISM_INVALID;
 
