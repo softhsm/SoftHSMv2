@@ -2314,6 +2314,9 @@ CK_RV SoftHSM::C_FindObjectsInit(CK_SESSION_HANDLE hSession, CK_ATTRIBUTE_PTR pT
 				{
 					if (attr.isByteStringAttribute())
 					{
+						// A value without a buffer matches nothing, as above
+						if (pTemplate[i].ulValueLen != 0 && pTemplate[i].pValue == NULL_PTR)
+							break;
 						ByteString bsAttrValue;
 						if (isPrivateObject && attr.getByteStringValue().size() != 0)
 						{
