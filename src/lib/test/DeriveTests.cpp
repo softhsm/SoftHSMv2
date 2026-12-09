@@ -764,6 +764,16 @@ static size_t montgomeryPointLen(const char* alg)
 	return strcmp(alg, "X448") == 0 ? 56 : 32;
 }
 
+// The private key reports the curve by name, the public key as it was given
+static bool sameCurve(const std::vector<CK_BYTE>& params, const char* alg, const std::vector<CK_BYTE>& oid)
+{
+	if (params == oid) return true;
+	const char* name = strcmp(alg, "X448") == 0 ? "curve448" : "curve25519";
+	std::vector<CK_BYTE> printable = { 0x13, (CK_BYTE)strlen(name) };
+	printable.insert(printable.end(), name, name + strlen(name));
+	return params == printable;
+}
+
 static bool getBoolAttr(const std::vector<CK_BYTE>& v)
 {
 	CPPUNIT_ASSERT(v.size() == sizeof(CK_BBOOL));
@@ -813,7 +823,7 @@ void DeriveTests::testMontgomeryKeyGen(const char* alg)
 	std::vector<CK_BYTE> oid = montgomeryOid(alg);
 	rv = generateMontgomeryKeyPairWith(CKM_EC_MONTGOMERY_KEY_PAIR_GEN, CKK_EC_MONTGOMERY, oid, hSession, hPuk, hPrk);
 	CPPUNIT_ASSERT(rv == CKR_OK);
-	CPPUNIT_ASSERT(getAttr(hSession, hPrk, CKA_EC_PARAMS) == oid);
+	CPPUNIT_ASSERT(sameCurve(getAttr(hSession, hPrk, CKA_EC_PARAMS), alg, oid));
 	CPPUNIT_ASSERT(getAttr(hSession, hPuk, CKA_EC_PARAMS) == oid);
 
 	// Defaults of the private key: derive, but no signing
@@ -836,6 +846,19 @@ void DeriveTests::testMontgomeryKeyGen(const char* alg)
 	CPPUNIT_ASSERT(rv == CKR_OK);
 	CPPUNIT_ASSERT(getUlongAttr(getAttr(hSession, hPrk, CKA_KEY_TYPE)) == CKK_EC_MONTGOMERY);
 	CPPUNIT_ASSERT(getUlongAttr(getAttr(hSession, hPuk, CKA_KEY_TYPE)) == CKK_EC_MONTGOMERY);
+
+	// Copies keep the type and the key material
+	CK_OBJECT_HANDLE hPukCopy = CK_INVALID_HANDLE, hPrkCopy = CK_INVALID_HANDLE;
+	rv = CRYPTOKI_F_PTR( C_CopyObject(hSession, hPuk, NULL_PTR, 0, &hPukCopy) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	rv = CRYPTOKI_F_PTR( C_CopyObject(hSession, hPrk, NULL_PTR, 0, &hPrkCopy) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	CPPUNIT_ASSERT(getUlongAttr(getAttr(hSession, hPukCopy, CKA_KEY_TYPE)) == CKK_EC_MONTGOMERY);
+	CPPUNIT_ASSERT(getUlongAttr(getAttr(hSession, hPrkCopy, CKA_KEY_TYPE)) == CKK_EC_MONTGOMERY);
+	CPPUNIT_ASSERT(getAttr(hSession, hPukCopy, CKA_EC_POINT) == getAttr(hSession, hPuk, CKA_EC_POINT));
+	CPPUNIT_ASSERT(getBoolAttr(getAttr(hSession, hPrkCopy, CKA_DERIVE)));
+	CPPUNIT_ASSERT(deriveSecret(hSession, hPrkCopy, getAttr(hSession, hPuk, CKA_EC_POINT)) ==
+		       deriveSecret(hSession, hPrk, getAttr(hSession, hPukCopy, CKA_EC_POINT)));
 }
 
 // RFC 7748, section 6
@@ -917,12 +940,53 @@ void DeriveTests::testMontgomeryUnsupportedUses(const char* alg)
 	CK_RV rv = generateMontgomeryKeyPair(alg, hSession, IN_SESSION, IS_PUBLIC, IN_SESSION, IS_PRIVATE, hPuk, hPrk);
 	CPPUNIT_ASSERT(rv == CKR_OK);
 
-	// Key agreement keys can not sign or verify
+	// Generated key agreement keys are not for signing or verifying
 	CK_MECHANISM eddsa = { CKM_EDDSA, NULL_PTR, 0 };
 	rv = CRYPTOKI_F_PTR( C_SignInit(hSession, &eddsa, hPrk) );
-	CPPUNIT_ASSERT(rv == CKR_KEY_TYPE_INCONSISTENT);
+	CPPUNIT_ASSERT(rv == CKR_KEY_FUNCTION_NOT_PERMITTED);
 	rv = CRYPTOKI_F_PTR( C_VerifyInit(hSession, &eddsa, hPuk) );
-	CPPUNIT_ASSERT(rv == CKR_KEY_TYPE_INCONSISTENT);
+	CPPUNIT_ASSERT(rv == CKR_KEY_FUNCTION_NOT_PERMITTED);
+
+	// Even when the attributes allow it, the key type does not
+	{
+		std::vector<CK_BYTE> oidKey = montgomeryOid(alg);
+		std::vector<CK_BYTE> value(montgomeryPointLen(alg), 0x42);
+		std::vector<CK_BYTE> pubValue = rawPoint(getAttr(hSession, hPuk, CKA_EC_POINT), value.size());
+		CK_OBJECT_CLASS privClass = CKO_PRIVATE_KEY;
+		CK_OBJECT_CLASS pubClass = CKO_PUBLIC_KEY;
+		CK_KEY_TYPE montgomeryType = CKK_EC_MONTGOMERY;
+		CK_BBOOL bTrue = CK_TRUE;
+		CK_BBOOL bFalse = CK_FALSE;
+		CK_ATTRIBUTE privAttribs[] = {
+			{ CKA_CLASS, &privClass, sizeof(privClass) },
+			{ CKA_KEY_TYPE, &montgomeryType, sizeof(montgomeryType) },
+			{ CKA_TOKEN, &bFalse, sizeof(bFalse) },
+			{ CKA_PRIVATE, &bTrue, sizeof(bTrue) },
+			{ CKA_SIGN, &bTrue, sizeof(bTrue) },
+			{ CKA_EC_PARAMS, &oidKey[0], oidKey.size() },
+			{ CKA_VALUE, &value[0], value.size() }
+		};
+		CK_ATTRIBUTE pubAttribs[] = {
+			{ CKA_CLASS, &pubClass, sizeof(pubClass) },
+			{ CKA_KEY_TYPE, &montgomeryType, sizeof(montgomeryType) },
+			{ CKA_TOKEN, &bFalse, sizeof(bFalse) },
+			{ CKA_VERIFY, &bTrue, sizeof(bTrue) },
+			{ CKA_EC_PARAMS, &oidKey[0], oidKey.size() },
+			{ CKA_EC_POINT, &pubValue[0], pubValue.size() }
+		};
+		CK_OBJECT_HANDLE hSignKey = CK_INVALID_HANDLE, hVerifyKey = CK_INVALID_HANDLE;
+		rv = CRYPTOKI_F_PTR( C_CreateObject(hSession, privAttribs, 7, &hSignKey) );
+		CPPUNIT_ASSERT(rv == CKR_OK);
+		rv = CRYPTOKI_F_PTR( C_CreateObject(hSession, pubAttribs, 6, &hVerifyKey) );
+		CPPUNIT_ASSERT(rv == CKR_OK);
+		rv = CRYPTOKI_F_PTR( C_SignInit(hSession, &eddsa, hSignKey) );
+		CPPUNIT_ASSERT(rv == CKR_KEY_TYPE_INCONSISTENT);
+		rv = CRYPTOKI_F_PTR( C_VerifyInit(hSession, &eddsa, hVerifyKey) );
+		CPPUNIT_ASSERT(rv == CKR_KEY_TYPE_INCONSISTENT);
+		CK_MECHANISM ecdsa = { CKM_ECDSA, NULL_PTR, 0 };
+		rv = CRYPTOKI_F_PTR( C_SignInit(hSession, &ecdsa, hSignKey) );
+		CPPUNIT_ASSERT(rv == CKR_KEY_TYPE_INCONSISTENT);
+	}
 
 	// ECDH needs a private key
 	std::vector<CK_BYTE> point = getAttr(hSession, hPuk, CKA_EC_POINT);
@@ -1087,7 +1151,7 @@ void DeriveTests::testMontgomeryTokenPersistence(const char* alg)
 	CPPUNIT_ASSERT(getUlongAttr(getAttr(hSession, hPuk, CKA_KEY_TYPE)) == CKK_EC_MONTGOMERY);
 	CPPUNIT_ASSERT(getBoolAttr(getAttr(hSession, hPrk, CKA_DERIVE)));
 	CPPUNIT_ASSERT(!getBoolAttr(getAttr(hSession, hPrk, CKA_SIGN)));
-	CPPUNIT_ASSERT(getAttr(hSession, hPrk, CKA_EC_PARAMS) == oid);
+	CPPUNIT_ASSERT(sameCurve(getAttr(hSession, hPrk, CKA_EC_PARAMS), alg, oid));
 	CPPUNIT_ASSERT(getAttr(hSession, hPuk, CKA_EC_PARAMS) == oid);
 	CPPUNIT_ASSERT(getAttr(hSession, hPuk, CKA_EC_POINT) == ourPoint);
 
@@ -1164,7 +1228,7 @@ void DeriveTests::testMontgomeryWrapUnwrap(const char* alg)
 	CPPUNIT_ASSERT(rv == CKR_OK);
 	CPPUNIT_ASSERT(getUlongAttr(getAttr(hSession, hPrk2, CKA_KEY_TYPE)) == CKK_EC_MONTGOMERY);
 	CPPUNIT_ASSERT(getAttr(hSession, hPrk2, CKA_VALUE) == value);
-	CPPUNIT_ASSERT(getAttr(hSession, hPrk2, CKA_EC_PARAMS) == oid);
+	CPPUNIT_ASSERT(sameCurve(getAttr(hSession, hPrk2, CKA_EC_PARAMS), alg, oid));
 
 	// Both private keys agree with a third party
 	CK_OBJECT_HANDLE hPuk3, hPrk3;

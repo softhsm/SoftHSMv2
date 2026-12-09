@@ -355,6 +355,7 @@ private:
 	CK_RV generateED
 	(
 		CK_SESSION_HANDLE hSession,
+		CK_MECHANISM_TYPE mechanism,
 		CK_ATTRIBUTE_PTR pPublicKeyTemplate,
 		CK_ULONG ulPublicKeyAttributeCount,
 		CK_ATTRIBUTE_PTR pPrivateKeyTemplate,

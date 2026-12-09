@@ -938,6 +938,7 @@ void SoftHSM::prepareSupportedMechanisms(std::map<std::string, CK_MECHANISM_TYPE
 #endif
 #ifdef WITH_EDDSA
 	t["CKM_EC_EDWARDS_KEY_PAIR_GEN"] = CKM_EC_EDWARDS_KEY_PAIR_GEN;
+	t["CKM_EC_MONTGOMERY_KEY_PAIR_GEN"] = CKM_EC_MONTGOMERY_KEY_PAIR_GEN;
 	t["CKM_EDDSA"]			= CKM_EDDSA;
 #endif
 #ifdef WITH_ML_DSA
@@ -1527,6 +1528,7 @@ CK_RV SoftHSM::C_GetMechanismInfo(CK_SLOT_ID slotID, CK_MECHANISM_TYPE type, CK_
 #endif
 #ifdef WITH_EDDSA
 		case CKM_EC_EDWARDS_KEY_PAIR_GEN:
+		case CKM_EC_MONTGOMERY_KEY_PAIR_GEN:
 			pInfo->ulMinKeySize = eddsaMinSize;
 			pInfo->ulMaxKeySize = eddsaMaxSize;
 			pInfo->flags = CKF_GENERATE_KEY_PAIR;
@@ -7573,6 +7575,9 @@ CK_RV SoftHSM::C_GenerateKeyPair
 		case CKM_EC_EDWARDS_KEY_PAIR_GEN:
 			keyType = CKK_EC_EDWARDS;
 			break;
+		case CKM_EC_MONTGOMERY_KEY_PAIR_GEN:
+			keyType = CKK_EC_MONTGOMERY;
+			break;
 #endif
 #ifdef WITH_ML_DSA
 		case CKM_ML_DSA_KEY_PAIR_GEN:
@@ -7621,6 +7626,8 @@ CK_RV SoftHSM::C_GenerateKeyPair
 		return CKR_TEMPLATE_INCONSISTENT;
 	if (pMechanism->mechanism == CKM_EC_EDWARDS_KEY_PAIR_GEN && keyType != CKK_EC_EDWARDS)
 		return CKR_TEMPLATE_INCONSISTENT;
+	if (pMechanism->mechanism == CKM_EC_MONTGOMERY_KEY_PAIR_GEN && keyType != CKK_EC_MONTGOMERY)
+		return CKR_TEMPLATE_INCONSISTENT;
 	if (pMechanism->mechanism == CKM_ML_DSA_KEY_PAIR_GEN && keyType != CKK_ML_DSA)
 		return CKR_TEMPLATE_INCONSISTENT;
 	if (pMechanism->mechanism == CKM_SLH_DSA_KEY_PAIR_GEN && keyType != CKK_SLH_DSA)
@@ -7649,6 +7656,8 @@ CK_RV SoftHSM::C_GenerateKeyPair
 	if (pMechanism->mechanism == CKM_GOSTR3410_KEY_PAIR_GEN && keyType != CKK_GOSTR3410)
 		return CKR_TEMPLATE_INCONSISTENT;
 	if (pMechanism->mechanism == CKM_EC_EDWARDS_KEY_PAIR_GEN && keyType != CKK_EC_EDWARDS)
+		return CKR_TEMPLATE_INCONSISTENT;
+	if (pMechanism->mechanism == CKM_EC_MONTGOMERY_KEY_PAIR_GEN && keyType != CKK_EC_MONTGOMERY)
 		return CKR_TEMPLATE_INCONSISTENT;
 	if (pMechanism->mechanism == CKM_ML_DSA_KEY_PAIR_GEN && keyType != CKK_ML_DSA)
 		return CKR_TEMPLATE_INCONSISTENT;
@@ -7719,10 +7728,11 @@ CK_RV SoftHSM::C_GenerateKeyPair
 									 ispublicKeyToken, ispublicKeyPrivate, isprivateKeyToken, isprivateKeyPrivate);
 	}
 
-	// Generate EDDSA keys
-	if (pMechanism->mechanism == CKM_EC_EDWARDS_KEY_PAIR_GEN)
+	// Generate EDDSA and X25519/X448 keys
+	if (pMechanism->mechanism == CKM_EC_EDWARDS_KEY_PAIR_GEN ||
+	    pMechanism->mechanism == CKM_EC_MONTGOMERY_KEY_PAIR_GEN)
 	{
-			return this->generateED(hSession,
+			return this->generateED(hSession, pMechanism->mechanism,
 									 pPublicKeyTemplate, ulPublicKeyAttributeCount,
 									 pPrivateKeyTemplate, ulPrivateKeyAttributeCount,
 									 phPublicKey, phPrivateKey,
@@ -12219,6 +12229,7 @@ CK_RV SoftHSM::generateEC
 // Generate an EDDSA key pair
 CK_RV SoftHSM::generateED
 (CK_SESSION_HANDLE hSession,
+	CK_MECHANISM_TYPE mechanism,
 	CK_ATTRIBUTE_PTR pPublicKeyTemplate,
 	CK_ULONG ulPublicKeyAttributeCount,
 	CK_ATTRIBUTE_PTR pPrivateKeyTemplate,
@@ -12263,6 +12274,17 @@ CK_RV SoftHSM::generateED
 		return CKR_TEMPLATE_INCOMPLETE;
 	}
 
+	// The curve must belong to the family of the mechanism
+	const bool montgomery = (mechanism == CKM_EC_MONTGOMERY_KEY_PAIR_GEN);
+	if (EDDSAUtil::getCurveFamily(params) != (montgomery ? EDDSAUtil::Montgomery : EDDSAUtil::Edwards))
+	{
+		INFO_MSG("The curve in pPublicKeyTemplate is not supported by the mechanism");
+		return CKR_CURVE_NOT_SUPPORTED;
+	}
+
+	CK_BBOOL ckTrue = CK_TRUE;
+	CK_BBOOL ckFalse = CK_FALSE;
+
 	// Set the parameters
 	ECParameters p;
 	p.setEC(params);
@@ -12288,7 +12310,7 @@ CK_RV SoftHSM::generateED
 	{
 		const CK_ULONG maxAttribs = 32;
 		CK_OBJECT_CLASS publicKeyClass = CKO_PUBLIC_KEY;
-		CK_KEY_TYPE publicKeyType = CKK_EC_EDWARDS;
+		CK_KEY_TYPE publicKeyType = montgomery ? CKK_EC_MONTGOMERY : CKK_EC_EDWARDS;
 		CK_ATTRIBUTE publicKeyAttribs[maxAttribs] = {
 			{ CKA_CLASS, &publicKeyClass, sizeof(publicKeyClass) },
 			{ CKA_TOKEN, &isPublicKeyOnToken, sizeof(isPublicKeyOnToken) },
@@ -12314,6 +12336,21 @@ CK_RV SoftHSM::generateED
 			}
 		}
 
+		// X25519 and X448 keys are for key agreement only
+		if (montgomery && rv == CKR_OK)
+		{
+			bool hasVerify = false;
+			for (CK_ULONG i=0; i < ulPublicKeyAttributeCount; ++i)
+				if (pPublicKeyTemplate[i].type == CKA_VERIFY) hasVerify = true;
+			if (!hasVerify)
+			{
+				if (publicKeyAttribsCount >= maxAttribs)
+					rv = CKR_TEMPLATE_INCONSISTENT;
+				else
+					publicKeyAttribs[publicKeyAttribsCount++] = { CKA_VERIFY, &ckFalse, sizeof(ckFalse) };
+			}
+		}
+
 		if (rv == CKR_OK)
 			rv = this->CreateObject(hSession,publicKeyAttribs,publicKeyAttribsCount,phPublicKey,OBJECT_OP_GENERATE);
 
@@ -12328,7 +12365,7 @@ CK_RV SoftHSM::generateED
 
 				// Common Key Attributes
 				bOK = bOK && osobject->setAttribute(CKA_LOCAL,true);
-				CK_ULONG ulKeyGenMechanism = (CK_ULONG)CKM_EC_EDWARDS_KEY_PAIR_GEN;
+				CK_ULONG ulKeyGenMechanism = (CK_ULONG)mechanism;
 				bOK = bOK && osobject->setAttribute(CKA_KEY_GEN_MECHANISM,ulKeyGenMechanism);
 
 				// EDDSA Public Key Attributes
@@ -12360,7 +12397,7 @@ CK_RV SoftHSM::generateED
 	{
 		const CK_ULONG maxAttribs = 32;
 		CK_OBJECT_CLASS privateKeyClass = CKO_PRIVATE_KEY;
-		CK_KEY_TYPE privateKeyType = CKK_EC_EDWARDS;
+		CK_KEY_TYPE privateKeyType = montgomery ? CKK_EC_MONTGOMERY : CKK_EC_EDWARDS;
 		CK_ATTRIBUTE privateKeyAttribs[maxAttribs] = {
 			{ CKA_CLASS, &privateKeyClass, sizeof(privateKeyClass) },
 			{ CKA_TOKEN, &isPrivateKeyOnToken, sizeof(isPrivateKeyOnToken) },
@@ -12384,6 +12421,26 @@ CK_RV SoftHSM::generateED
 			}
 		}
 
+		// X25519 and X448 keys derive secrets, they do not sign
+		if (montgomery && rv == CKR_OK)
+		{
+			bool hasDerive = false, hasSign = false;
+			for (CK_ULONG i=0; i < ulPrivateKeyAttributeCount; ++i)
+			{
+				if (pPrivateKeyTemplate[i].type == CKA_DERIVE) hasDerive = true;
+				if (pPrivateKeyTemplate[i].type == CKA_SIGN) hasSign = true;
+			}
+			if (privateKeyAttribsCount + (hasDerive ? 0 : 1) + (hasSign ? 0 : 1) > maxAttribs)
+				rv = CKR_TEMPLATE_INCONSISTENT;
+			else
+			{
+				if (!hasDerive)
+					privateKeyAttribs[privateKeyAttribsCount++] = { CKA_DERIVE, &ckTrue, sizeof(ckTrue) };
+				if (!hasSign)
+					privateKeyAttribs[privateKeyAttribsCount++] = { CKA_SIGN, &ckFalse, sizeof(ckFalse) };
+			}
+		}
+
 		if (rv == CKR_OK)
 			rv = this->CreateObject(hSession,privateKeyAttribs,privateKeyAttribsCount,phPrivateKey,OBJECT_OP_GENERATE);
 
@@ -12398,7 +12455,7 @@ CK_RV SoftHSM::generateED
 
 				// Common Key Attributes
 				bOK = bOK && osobject->setAttribute(CKA_LOCAL,true);
-				CK_ULONG ulKeyGenMechanism = (CK_ULONG)CKM_EC_EDWARDS_KEY_PAIR_GEN;
+				CK_ULONG ulKeyGenMechanism = (CK_ULONG)mechanism;
 				bOK = bOK && osobject->setAttribute(CKA_KEY_GEN_MECHANISM,ulKeyGenMechanism);
 
 				// Common Private Key Attributes
