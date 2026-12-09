@@ -94,7 +94,9 @@ bool MLDSAPrivateKey::deserialise(ByteString& serialised)
 	ByteString deserializedValue = ByteString::chainDeserialise(serialised);
 
 	const size_t valueLen = deserializedValue.size();
-	if (deserializedSeed.size() != MLDSAParameters::ML_DSA_SEED_LENGTH ||
+	// The seed is optional (expanded-only keys have none); if present it must be 32 bytes
+	if ((deserializedSeed.size() != 0 &&
+	     deserializedSeed.size() != MLDSAParameters::ML_DSA_SEED_LENGTH) ||
 	    (valueLen != MLDSAParameters::ML_DSA_44_PRIV_LENGTH &&
 	     valueLen != MLDSAParameters::ML_DSA_65_PRIV_LENGTH &&
 	     valueLen != MLDSAParameters::ML_DSA_87_PRIV_LENGTH))
