@@ -12,7 +12,9 @@
 #include "config.h"
 #ifdef WITH_EDDSA
 #include "EDDSAUtil.h"
+#include "DerUtil.h"
 #include "log.h"
+#include <string.h>
 #ifdef WITH_OPENSSL
 #include <openssl/opensslv.h>
 #endif
@@ -81,4 +83,101 @@ static const CK_ULONG maxEddsaContextDataLen = 255;
 
 	return CKR_OK;
 }
+/*static*/ CK_ULONG EDDSAUtil::getKeyLength(const CK_BYTE* params, CK_ULONG paramsLen)
+{
+	static const CK_BYTE x25519Oid[] = { 0x2B, 0x65, 0x6E };
+	static const CK_BYTE x448Oid[] = { 0x2B, 0x65, 0x6F };
+	static const CK_BYTE ed25519Oid[] = { 0x2B, 0x65, 0x70 };
+	static const CK_BYTE ed448Oid[] = { 0x2B, 0x65, 0x71 };
+
+	// Short form tag, length and contents only
+	if (params == NULL_PTR || paramsLen < 2 || params[1] >= 0x80 || params[1] != paramsLen - 2)
+		return 0;
+
+	const CK_BYTE* content = params + 2;
+	CK_ULONG contentLen = params[1];
+	if (params[0] == 0x06) // OBJECT IDENTIFIER
+	{
+		if (contentLen == sizeof(x25519Oid) && memcmp(content, x25519Oid, contentLen) == 0)
+			return 32;
+		if (contentLen == sizeof(x448Oid) && memcmp(content, x448Oid, contentLen) == 0)
+			return 56;
+		if (contentLen == sizeof(ed25519Oid) && memcmp(content, ed25519Oid, contentLen) == 0)
+			return 32;
+		if (contentLen == sizeof(ed448Oid) && memcmp(content, ed448Oid, contentLen) == 0)
+			return 57;
+	}
+	else if (params[0] == 0x13) // PrintableString
+	{
+		if (contentLen == 10 && memcmp(content, "curve25519", contentLen) == 0)
+			return 32;
+		if (contentLen == 8 && memcmp(content, "curve448", contentLen) == 0)
+			return 56;
+		if (contentLen == 12 && memcmp(content, "edwards25519", contentLen) == 0)
+			return 32;
+		if (contentLen == 10 && memcmp(content, "edwards448", contentLen) == 0)
+			return 57;
+	}
+
+	return 0;
+}
+
+/*static*/ CK_RV EDDSAUtil::checkKeyTemplate(CK_OBJECT_CLASS objClass, CK_ATTRIBUTE_PTR pTemplate, CK_ULONG ulCount, ByteString& ecPoint)
+{
+	const CK_ATTRIBUTE* params = NULL_PTR;
+	const CK_ATTRIBUTE* value = NULL_PTR;
+	CK_ATTRIBUTE* point = NULL_PTR;
+	for (CK_ULONG i = 0; i < ulCount; ++i)
+	{
+		if (pTemplate[i].type == CKA_EC_PARAMS)
+			params = &pTemplate[i];
+		else if (pTemplate[i].type == CKA_EC_POINT)
+			point = &pTemplate[i];
+		else if (pTemplate[i].type == CKA_VALUE)
+			value = &pTemplate[i];
+	}
+
+	// Missing attributes are reported by the attribute checks of the object
+	if (params == NULL_PTR)
+		return CKR_OK;
+
+	CK_ULONG keyLength = getKeyLength((const CK_BYTE*) params->pValue, params->ulValueLen);
+	if (keyLength == 0)
+	{
+		INFO_MSG("CKA_EC_PARAMS does not name Ed25519, Ed448, X25519 or X448");
+		return CKR_ATTRIBUTE_VALUE_INVALID;
+	}
+
+	// CKA_VALUE of a private key holds the RFC 8032 / RFC 7748 private key bytes
+	if (objClass == CKO_PRIVATE_KEY && value != NULL_PTR && (value->pValue == NULL_PTR || value->ulValueLen != keyLength))
+	{
+		INFO_MSG("CKA_VALUE is not %lu bytes", (unsigned long) keyLength);
+		return CKR_ATTRIBUTE_VALUE_INVALID;
+	}
+
+	if (objClass == CKO_PUBLIC_KEY && point != NULL_PTR)
+	{
+		const CK_BYTE* bytes = (const CK_BYTE*) point->pValue;
+		if (bytes == NULL_PTR)
+		{
+			INFO_MSG("CKA_EC_POINT is missing");
+			return CKR_ATTRIBUTE_VALUE_INVALID;
+		}
+		if (point->ulValueLen == keyLength)
+		{
+			// Raw point of PKCS#11 v3.1+
+			ecPoint = DERUTIL::raw2Octet(ByteString(bytes, keyLength));
+			point->pValue = (CK_VOID_PTR) ecPoint.const_byte_str();
+			point->ulValueLen = ecPoint.size();
+		}
+		else if (point->ulValueLen != keyLength + 2 || bytes[0] != 0x04 || bytes[1] != keyLength)
+		{
+			INFO_MSG("CKA_EC_POINT is neither %lu raw bytes nor a DER octet string of them", (unsigned long) keyLength);
+			return CKR_ATTRIBUTE_VALUE_INVALID;
+		}
+	}
+
+	return CKR_OK;
+}
+
 #endif

@@ -14782,6 +14782,17 @@ CK_RV SoftHSM::CreateObject(CK_SESSION_HANDLE hSession, CK_ATTRIBUTE_PTR pTempla
 		attribs[attribsCount++] = saveAttribs[i];
 	}
 
+#ifdef WITH_EDDSA
+	// Refuse Edwards keys that could never be used, instead of failing at first use
+	ByteString edEcPoint;
+	if (op == OBJECT_OP_CREATE && keyType == CKK_EC_EDWARDS && (objClass == CKO_PUBLIC_KEY || objClass == CKO_PRIVATE_KEY))
+	{
+		rv = EDDSAUtil::checkKeyTemplate(objClass, attribs, attribsCount, edEcPoint);
+		if (rv != CKR_OK)
+			return rv;
+	}
+#endif
+
 	P11Object* p11object = NULL;
 	rv = newP11Object(objClass,keyType,certType,&p11object);
 	if (rv != CKR_OK)
