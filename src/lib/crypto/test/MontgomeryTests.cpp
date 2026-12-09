@@ -11,6 +11,7 @@
  *****************************************************************************/
 
 #include <stdlib.h>
+#include <string>
 #include <vector>
 #include <cppunit/extensions/HelperMacros.h>
 #include "MontgomeryTests.h"
@@ -330,23 +331,271 @@ void MontgomeryTests::testDerivation()
 	}
 }
 
-void MontgomeryTests::checkKnownVector(const char* ec, const char* k, const char* peer, const char* secret)
+namespace
+{
+	const char* const ecX25519 = "130a63757276653235353139";
+	const char* const ecX448 = "13086375727665343438";
+
+	// Base points of RFC 7748, section 4.1: u = 9 for X25519 and u = 5 for X448
+	const char* const baseX25519 = "0900000000000000000000000000000000000000000000000000000000000000";
+	const char* const baseX448 = "0500000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000";
+
+	// Alice's key of RFC 7748, section 6.1
+	const char* const alice25519 = "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a";
+	const char* const alice25519Pub = "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a";
+
+	// Alice's key of RFC 7748, section 6.2
+	const char* const alice448 = "9a8f4925d1519f5775cf46b04b5800d4ee9ee8bae8bc5565d498c28dd9c9baf574a9419744897391006382a6f127ab1d9ac2d8c0a598726b";
+
+	ByteString hex(const std::string& s)
+	{
+		return ByteString(s.c_str());
+	}
+}
+
+// Derive the secret of a private scalar and a peer public value. Returns false when refused.
+bool MontgomeryTests::deriveSecret(const char* ec, const ByteString& k, const ByteString& peer, ByteString& secret)
 {
 	MontgomeryPrivateKey* priv = (MontgomeryPrivateKey*) montgomery->newPrivateKey();
 	priv->setEC(ByteString(ec));
-	priv->setK(ByteString(k));
+	priv->setK(k);
 
 	MontgomeryPublicKey* pub = (MontgomeryPublicKey*) montgomery->newPublicKey();
 	pub->setEC(ByteString(ec));
-	pub->setA(DERUTIL::raw2Octet(ByteString(peer)));
+	pub->setA(DERUTIL::raw2Octet(peer));
 
 	SymmetricKey* derived = NULL;
-	CPPUNIT_ASSERT(montgomery->deriveKey(&derived, pub, priv));
-	CPPUNIT_ASSERT(derived->getKeyBits() == ByteString(secret));
+	bool ok = montgomery->deriveKey(&derived, pub, priv);
+	if (derived != NULL)
+	{
+		secret = derived->getKeyBits();
+		montgomery->recycleSymmetricKey(derived);
+	}
 
-	montgomery->recycleSymmetricKey(derived);
 	montgomery->recyclePublicKey(pub);
 	montgomery->recyclePrivateKey(priv);
+	return ok;
+}
+
+void MontgomeryTests::checkKnownVector(const char* ec, const char* k, const char* peer, const char* secret)
+{
+	ByteString derived;
+	CPPUNIT_ASSERT(deriveSecret(ec, ByteString(k), ByteString(peer), derived));
+	CPPUNIT_ASSERT(derived == ByteString(secret));
+}
+
+// RFC 7748, section 5.2: scalar multiplication test vectors. The scalars are
+// not clamped by the caller, and the second X25519 u-coordinate has its most
+// significant bit set, which has to be ignored.
+// Cross-checked with OpenSSL 3.5: openssl pkeyutl -derive
+void MontgomeryTests::testDeriveRFC7748Section52()
+{
+	checkKnownVector(ecX25519,
+		"a546e36bf0527c9d3b16154b82465edd62144c0ac1fc5a18506a2244ba449ac4",
+		"e6db6867583030db3594c1a424b15f7c726624ec26b3353b10a903a6d0ab1c4c",
+		"c3da55379de9c6908e94ea4df28d084f32eccf03491c71f754b4075577a28552");
+	checkKnownVector(ecX25519,
+		"4b66e9d4d1b4673c5ad22691957d6af5c11b6421e0ea01d42ca4169e7918ba0d",
+		"e5210f12786811d3f4b7959d0538ae2c31dbe7106fc03c3efc4cd549c715a493",
+		"95cbde9476e8907d7aade45cb4b873f88b595a68799fa152e6f8f7647aac7957");
+#if Montgomery_HAVE_X448
+	checkKnownVector(ecX448,
+		"3d262fddf9ec8e88495266fea19a34d28882acef045104d0d1aae121700a779c984c24f8cdd78fbff44943eba368f54b29259a4f1c600ad3",
+		"06fce640fa3487bfda5f6cf2d5263f8aad88334cbd07437f020f08f9814dc031ddbdc38c19c6da2583fa5429db94ada18aa7a7fb4ef8a086",
+		"ce3e4ff95a60dc6697da1db1d85e6afbdf79b50a2412d7546d5f239fe14fbaadeb445fc66a01b0779d98223961111e21766282f73dd96b6f");
+	checkKnownVector(ecX448,
+		"203d494428b8399352665ddca42f9de8fef600908e0d461cb021f8c538345dd77c3e4806e25f46d3315c44e0a5b4371282dd2c8d5be3095f",
+		"0fbcc2f993cd56d3305b0b7d9e55d4c1a8fb5dbb52f8e9a1e9b6201b165d015894e56c4d3570bee52fe205e28a78b91cdfbde71ce8d157db",
+		"884a02576239ff7a2f2f63b2db6a9ff37047ac13568e1e30fe63c4a7ad1b3ee3a5700df34321d62077e63633c575c1c954514e99da7c179d");
+#endif
+}
+
+// RFC 7748, section 5.2: the iterated test, starting with k = u = base point
+// and continuing with (k, u) = (X(k, u), k). The results after one and a
+// thousand iterations are checked, the one million iteration result is left
+// out for speed.
+void MontgomeryTests::testDeriveRFC7748Iterated()
+{
+	struct Iterated
+	{
+		const char* ec;
+		const char* base;
+		const char* after1;
+		const char* after1000;
+	};
+	const Iterated cases[] = {
+		{ ecX25519, baseX25519,
+		  "422c8e7a6227d7bca1350b3e2bb7279f7897b87bb6854b783c60e80311ae3079",
+		  "684cf59ba83309552800ef566f2f4d3c1c3887c49360e3875f2eb94d99532c51" },
+#if Montgomery_HAVE_X448
+		{ ecX448, baseX448,
+		  "3f482c8a9f19b01e6c46ee9711d9dc14fd4bf67af30765c2ae2b846a4d23a8cd0db897086239492caf350b51f833868b9bc2b3bca9cf4113",
+		  "aa3b4749d55b9daf1e5b00288826c467274ce3ebbdd5c17b975e09d4af6c67cf10d087202db88286e2b79fceea3ec353ef54faa26e219f38" },
+#endif
+	};
+
+	for (const Iterated& c : cases)
+	{
+		ByteString k(c.base);
+		ByteString u(c.base);
+		for (int i = 1; i <= 1000; i++)
+		{
+			ByteString next;
+			CPPUNIT_ASSERT(deriveSecret(c.ec, k, u, next));
+			u = k;
+			k = next;
+			if (i == 1) CPPUNIT_ASSERT(k == ByteString(c.after1));
+		}
+		CPPUNIT_ASSERT(k == ByteString(c.after1000));
+	}
+}
+
+// RFC 7748, sections 6.1 and 6.2: the public value is the product of the
+// private scalar and the base point, so deriving against the base point gives
+// the published public keys. Both sides of both exchanges are checked.
+void MontgomeryTests::testPublicValueFromPrivate()
+{
+	struct Pair
+	{
+		const char* ec;
+		const char* base;
+		const char* priv;
+		const char* pub;
+	};
+	const Pair pairs[] = {
+		{ ecX25519, baseX25519, alice25519, alice25519Pub },
+		{ ecX25519, baseX25519,
+		  "5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb",
+		  "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f" },
+#if Montgomery_HAVE_X448
+		{ ecX448, baseX448, alice448,
+		  "9b08f7cc31b7e3e67d22d5aea121074a273bd2b83de09c63faa73d2c22c5d9bbc836647241d953d40c5b12da88120d53177f80e532c41fa0" },
+		{ ecX448, baseX448,
+		  "1c306a7ac2a0e2e0990b294470cba339e6453772b075811d8fad0d1d6927c120bb5ee8972b0d3e21374c9c921b09d1b0366f10b65173992d",
+		  "3eb7a829b0cd20f5bcfc0b599b6feccf6da4627107bdb0d4f345b43027d8b972fc3e34fb4232a13ca706dcb57aec3dae07bdc1c67bf33609" },
+#endif
+	};
+
+	for (const Pair& p : pairs)
+	{
+		ByteString pub;
+		CPPUNIT_ASSERT(deriveSecret(p.ec, ByteString(p.priv), ByteString(p.base), pub));
+		CPPUNIT_ASSERT(pub == ByteString(p.pub));
+	}
+}
+
+// RFC 7748, section 5: u-coordinates that are not in canonical form are
+// accepted and processed as if they were reduced. The most significant bit of
+// an X25519 u-coordinate is ignored, and values of p and above wrap around:
+// 9 + p = 2^255 - 10 has to give the same result as the base point u = 9.
+// Cross-checked with OpenSSL 3.5.
+void MontgomeryTests::testNonCanonicalUCoordinate()
+{
+	const char* u[] = {
+		baseX25519,
+		"0900000000000000000000000000000000000000000000000000000000000080",	// 9, bit 255 set
+		"f6ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",	// 9 + p
+		"f6ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",	// 9 + p, bit 255 set
+	};
+
+	for (const char* point : u)
+	{
+		ByteString secret;
+		CPPUNIT_ASSERT(deriveSecret(ecX25519, ByteString(alice25519), ByteString(point), secret));
+		CPPUNIT_ASSERT(secret == ByteString(alice25519Pub));
+	}
+}
+
+// RFC 7748, section 6.1: a peer of small order makes the shared secret all
+// zeros, implementations MAY refuse to return it. OpenSSL refuses; Botan hands
+// the zero secret out, so there is nothing to check for it.
+void MontgomeryTests::testLowOrderPoints()
+{
+#ifndef WITH_BOTAN
+	// u = 0 and u = 1 are of order 4 and 1, p - 1 and p reduce to -1 and 0
+	const char* points[] = {
+		"0000000000000000000000000000000000000000000000000000000000000000",
+		"0100000000000000000000000000000000000000000000000000000000000000",
+		"ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+		"edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+	};
+
+	for (const char* point : points)
+	{
+		ByteString secret;
+		CPPUNIT_ASSERT(!deriveSecret(ecX25519, ByteString(alice25519), ByteString(point), secret));
+	}
+#endif
+}
+
+// RFC 8410, section 7 and RFC 7748, section 6: PrivateKeyInfo of X25519 and
+// X448 with the private scalars of the RFC 7748 examples. The private value
+// is an OCTET STRING inside an OCTET STRING, the structure is spelled out
+// byte by byte. The X25519 one is the DER of
+// "MC4CAQAwBQYDK2VuBCIEIHcHbQpzGKV9PBbBclGyZkXfTC+H68CZKrF3+6UduSwq".
+void MontgomeryTests::testPKCS8Vectors()
+{
+	struct Vector
+	{
+		const char* ec;
+		const char* prefix;
+		const char* priv;
+	};
+	const Vector vectors[] = {
+		{ ecX25519, "302e020100300506032b656e04220420", alice25519 },
+#if Montgomery_HAVE_X448
+		{ ecX448, "3046020100300506032b656f043a0438", alice448 },
+#endif
+	};
+
+	for (const Vector& v : vectors)
+	{
+		ByteString pkcs8 = hex(std::string(v.prefix) + v.priv);
+
+		MontgomeryPrivateKey* priv = (MontgomeryPrivateKey*) montgomery->newPrivateKey();
+		CPPUNIT_ASSERT(priv->PKCS8Decode(pkcs8));
+		CPPUNIT_ASSERT(priv->getEC() == ByteString(v.ec));
+		CPPUNIT_ASSERT(priv->getK() == ByteString(v.priv));
+
+		// The encoding is byte for byte the one of the RFC
+		CPPUNIT_ASSERT(priv->PKCS8Encode() == pkcs8);
+
+		montgomery->recyclePrivateKey(priv);
+	}
+}
+
+// Wrongly formed PKCS#8 must not decode into a Montgomery key
+void MontgomeryTests::testPKCS8Malformed()
+{
+	const std::string k25519 = alice25519;
+	const std::string k448 = alice448;
+
+	std::vector<ByteString> bad;
+	// Ed25519 and Ed448 where the X25519 and X448 OIDs belong, with sizes that fit
+	bad.push_back(hex("302e020100300506032b657004220420" + k25519));
+	bad.push_back(hex("3046020100300506032b6571043a0438" + k448));
+	// X25519 and X448 OIDs with the key size of the other curve
+	bad.push_back(hex("3046020100300506032b656e043a0438" + k448));
+	bad.push_back(hex("302e020100300506032b656f04220420" + k25519));
+	// One key byte too few and too many, with the lengths adjusted
+	bad.push_back(hex("302d020100300506032b656e0421041f" + k25519.substr(0, 62)));
+	bad.push_back(hex("302f020100300506032b656e04230421" + k25519 + "00"));
+	// The OID of no key algorithm at all
+	bad.push_back(hex("302e020100300506032b656204220420" + k25519));
+	// Truncated encodings
+	bad.push_back(hex("302e020100300506032b656e04220420" + k25519.substr(0, 60)));
+	bad.push_back(hex("302e020100300506032b656e0422"));
+	bad.push_back(hex("302e0201"));
+	bad.push_back(hex("30"));
+	// A complete key followed by more data
+	bad.push_back(hex("302e020100300506032b656e04220420" + k25519 + "00"));
+
+	for (const ByteString& b : bad)
+	{
+		MontgomeryPrivateKey* priv = (MontgomeryPrivateKey*) montgomery->newPrivateKey();
+		CPPUNIT_ASSERT(!priv->PKCS8Decode(b));
+		montgomery->recyclePrivateKey(priv);
+	}
 }
 
 // RFC 7748, section 6.1

@@ -261,8 +261,8 @@ std::vector<CK_BYTE> DeriveTests::getAttr(CK_SESSION_HANDLE hSession, CK_OBJECT_
 	return value;
 }
 
-// ECDH with CKD_NULL, returns the shared secret. The peer point is passed as is.
-std::vector<CK_BYTE> DeriveTests::deriveSecret(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hPrivateKey, const std::vector<CK_BYTE>& peerPoint)
+// ECDH with CKD_NULL. The peer point is passed as is, the shared secret is returned on success.
+CK_RV DeriveTests::tryDeriveSecret(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hPrivateKey, const std::vector<CK_BYTE>& peerPoint, std::vector<CK_BYTE>& secret)
 {
 	CK_ECDH1_DERIVE_PARAMS parms = { CKD_NULL, 0, NULL_PTR, (CK_ULONG)peerPoint.size(), (CK_BYTE_PTR)&peerPoint[0] };
 	CK_MECHANISM mechanism = { CKM_ECDH1_DERIVE, &parms, sizeof(parms) };
@@ -281,8 +281,69 @@ std::vector<CK_BYTE> DeriveTests::deriveSecret(CK_SESSION_HANDLE hSession, CK_OB
 	CK_OBJECT_HANDLE hKey = CK_INVALID_HANDLE;
 	CK_RV rv = CRYPTOKI_F_PTR( C_DeriveKey(hSession, &mechanism, hPrivateKey,
 			keyAttribs, sizeof(keyAttribs)/sizeof(CK_ATTRIBUTE), &hKey) );
+	if (rv != CKR_OK)
+	{
+		CPPUNIT_ASSERT(hKey == CK_INVALID_HANDLE);
+		return rv;
+	}
+	secret = getAttr(hSession, hKey, CKA_VALUE);
+	rv = CRYPTOKI_F_PTR( C_DestroyObject(hSession, hKey) );
 	CPPUNIT_ASSERT(rv == CKR_OK);
-	return getAttr(hSession, hKey, CKA_VALUE);
+	return CKR_OK;
+}
+
+// ECDH with CKD_NULL, returns the shared secret. The peer point is passed as is.
+std::vector<CK_BYTE> DeriveTests::deriveSecret(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hPrivateKey, const std::vector<CK_BYTE>& peerPoint)
+{
+	std::vector<CK_BYTE> secret;
+	CK_RV rv = tryDeriveSecret(hSession, hPrivateKey, peerPoint, secret);
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	return secret;
+}
+
+// Create a Montgomery private key object of the given scalar
+CK_OBJECT_HANDLE DeriveTests::createMontgomeryPrivate(CK_SESSION_HANDLE hSession, const char* alg, const std::vector<CK_BYTE>& scalar, CK_BBOOL bSensitive, CK_BBOOL bExtractable, CK_BBOOL bDerive)
+{
+	std::vector<CK_BYTE> oid = montgomeryOid(alg);
+	CK_OBJECT_CLASS privClass = CKO_PRIVATE_KEY;
+	CK_KEY_TYPE keyType = CKK_EC_MONTGOMERY;
+	CK_BBOOL bFalse = CK_FALSE;
+	CK_BBOOL bTrue = CK_TRUE;
+	CK_ATTRIBUTE attribs[] = {
+		{ CKA_CLASS, &privClass, sizeof(privClass) },
+		{ CKA_KEY_TYPE, &keyType, sizeof(keyType) },
+		{ CKA_TOKEN, &bFalse, sizeof(bFalse) },
+		{ CKA_PRIVATE, &bTrue, sizeof(bTrue) },
+		{ CKA_DERIVE, &bDerive, sizeof(bDerive) },
+		{ CKA_SENSITIVE, &bSensitive, sizeof(bSensitive) },
+		{ CKA_EXTRACTABLE, &bExtractable, sizeof(bExtractable) },
+		{ CKA_EC_PARAMS, &oid[0], oid.size() },
+		{ CKA_VALUE, (CK_VOID_PTR)&scalar[0], scalar.size() }
+	};
+	CK_OBJECT_HANDLE hKey = CK_INVALID_HANDLE;
+	CK_RV rv = CRYPTOKI_F_PTR( C_CreateObject(hSession, attribs, sizeof(attribs)/sizeof(CK_ATTRIBUTE), &hKey) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	return hKey;
+}
+
+// Create a session AES-256 key of the given value
+CK_OBJECT_HANDLE DeriveTests::createAesWrapKey(CK_SESSION_HANDLE hSession, const std::vector<CK_BYTE>& value, CK_BBOOL bWrap, CK_BBOOL bUnwrap)
+{
+	CK_OBJECT_CLASS keyClass = CKO_SECRET_KEY;
+	CK_KEY_TYPE keyType = CKK_AES;
+	CK_BBOOL bFalse = CK_FALSE;
+	CK_ATTRIBUTE attribs[] = {
+		{ CKA_CLASS, &keyClass, sizeof(keyClass) },
+		{ CKA_KEY_TYPE, &keyType, sizeof(keyType) },
+		{ CKA_TOKEN, &bFalse, sizeof(bFalse) },
+		{ CKA_WRAP, &bWrap, sizeof(bWrap) },
+		{ CKA_UNWRAP, &bUnwrap, sizeof(bUnwrap) },
+		{ CKA_VALUE, (CK_VOID_PTR)&value[0], value.size() }
+	};
+	CK_OBJECT_HANDLE hKey = CK_INVALID_HANDLE;
+	CK_RV rv = CRYPTOKI_F_PTR( C_CreateObject(hSession, attribs, sizeof(attribs)/sizeof(CK_ATTRIBUTE), &hKey) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	return hKey;
 }
 #endif
 
@@ -1283,6 +1344,530 @@ void DeriveTests::testMontgomeryWrapUnwrap(const char* alg)
 	std::vector<CK_BYTE> peerPoint = getAttr(hSession, hPuk3, CKA_EC_POINT);
 	CPPUNIT_ASSERT(deriveSecret(hSession, hPrk2, peerPoint) == deriveSecret(hSession, hPrk, peerPoint));
 	CPPUNIT_ASSERT(deriveSecret(hSession, hPrk3, getAttr(hSession, hPuk, CKA_EC_POINT)) == deriveSecret(hSession, hPrk2, peerPoint));
+}
+
+// Published values for X25519 (RFC 7748, section 6.1) and X448 (section 6.2), and the
+// private key of Alice wrapped in PKCS#8 (RFC 8410) with AES-256 key 000102..1f:
+//   printf '302e020100300506032b656e0422042077076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a' | xxd -r -p > k.p8
+//   openssl enc -id-aes256-wrap -K 000102..1f -iv A6A6A6A6A6A6A6A6 -in k.p8 | xxd -p            (CKM_AES_KEY_WRAP)
+//   openssl enc -id-aes256-wrap-pad -K 000102..1f -iv A65959A6 -in k.p8 | xxd -p               (CKM_AES_KEY_WRAP_PAD)
+//   openssl enc -aes-256-cbc -K 000102..1f -iv 000102030405060708090a0b0c0d0e0f -in k.p8 | xxd -p   (CKM_AES_CBC_PAD)
+// and the same with 3046020100300506032b656f043a0438 and Alice's X448 key.
+struct MontgomeryVectors
+{
+	std::vector<CK_BYTE> alicePriv, alicePub, bobPriv, bobPub, shared, base;
+	std::vector<CK_BYTE> wrapKw, wrapKwp, wrapCbcPad;
+};
+
+static MontgomeryVectors montgomeryVectors(const char* alg)
+{
+	MontgomeryVectors v;
+	if (strcmp(alg, "X25519") == 0)
+	{
+		v.alicePriv = fromHex("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a");
+		v.alicePub = fromHex("8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a");
+		v.bobPriv = fromHex("5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb");
+		v.bobPub = fromHex("de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f");
+		v.shared = fromHex("4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742");
+		v.base = fromHex("0900000000000000000000000000000000000000000000000000000000000000");
+		v.wrapKw = fromHex("21a59b37e26bc89d1f0fa331fcbc3f0b3a135963a37fd34e9dcd3b10e3853406c8d918c0782eb855a39238ac977f6eaf6d68cc06f6753cf3");
+		v.wrapKwp = fromHex("b068754a35350c071dacc6120c42e6a588a758b2b210bf1de21cc711bbd2637077fc75043b6f0307db5dc406845694768522faacf92d5219");
+		v.wrapCbcPad = fromHex("6a20d649a964196db1be59d543498a43fe44b1f217eaf41f950fc8175cf975fa6c378773853a195cea901b397c2c7980a20b1f231167faa80a46135f62ebb887");
+	}
+	else
+	{
+		v.alicePriv = fromHex("9a8f4925d1519f5775cf46b04b5800d4ee9ee8bae8bc5565d498c28dd9c9baf574a9419744897391006382a6f127ab1d9ac2d8c0a598726b");
+		v.alicePub = fromHex("9b08f7cc31b7e3e67d22d5aea121074a273bd2b83de09c63faa73d2c22c5d9bbc836647241d953d40c5b12da88120d53177f80e532c41fa0");
+		v.bobPriv = fromHex("1c306a7ac2a0e2e0990b294470cba339e6453772b075811d8fad0d1d6927c120bb5ee8972b0d3e21374c9c921b09d1b0366f10b65173992d");
+		v.bobPub = fromHex("3eb7a829b0cd20f5bcfc0b599b6feccf6da4627107bdb0d4f345b43027d8b972fc3e34fb4232a13ca706dcb57aec3dae07bdc1c67bf33609");
+		v.shared = fromHex("07fff4181ac6cc95ec1c16a94a0f74d12da232ce40a77552281d282bb60c0b56fd2464c335543936521c24403085d59a449a5037514a879d");
+		v.base = fromHex("0500000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000");
+		v.wrapKw = fromHex("9104e4038b3b62c7bd10a11542ee52edac7f09a5a93907dcc6be5e0dd0b86dbe3d775b0ac782d09c5cd4e9670837b87242fc274c013f74acd6f9637805ae2da9c70900aea53b35bea0d3f3f83e418b2c");
+		v.wrapKwp = fromHex("fbabd232ea3d06685d010aa37cd4be260f3f429067ebc2e86506f497266ac83a13b584ef19e9672df0aac216b52dd341b4539f1a0fc9d69d2490bda48a89632b5608fbedf16ac866d002de86b89fd5a7");
+		v.wrapCbcPad = fromHex("65fb1fd696dfec6ccefc61a10e97fc1592df0077d24a4698842a77679588d6d731111cdfc289a2f3d110fe6555c124254a08ffc27ce8e4f11f35af76a8532474498ceb007978682d15066cb4d01fba3c");
+	}
+	return v;
+}
+
+// The AES-256 key and IV of the wrapping vectors above
+static std::vector<CK_BYTE> wrapKekValue()
+{
+	return fromHex("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f");
+}
+
+static std::vector<CK_BYTE> wrapIvValue()
+{
+	return fromHex("000102030405060708090a0b0c0d0e0f");
+}
+
+// Unwrap a private Montgomery key. The curve is given as EC_PARAMS when ecParams is set.
+CK_RV DeriveTests::unwrapMontgomeryKey(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism, CK_OBJECT_HANDLE hUnwrappingKey, const std::vector<CK_BYTE>& wrapped, CK_KEY_TYPE keyType, std::vector<CK_BYTE>* ecParams, CK_BBOOL bToken, CK_BBOOL bSensitive, CK_BBOOL bExtractable, CK_BBOOL bDerive, CK_OBJECT_HANDLE& hKey)
+{
+	CK_OBJECT_CLASS privClass = CKO_PRIVATE_KEY;
+	CK_BBOOL bTrue = CK_TRUE;
+	CK_BYTE label[] = "montgomery-unwrap";
+	CK_ATTRIBUTE attribs[9] = {
+		{ CKA_CLASS, &privClass, sizeof(privClass) },
+		{ CKA_KEY_TYPE, &keyType, sizeof(keyType) },
+		{ CKA_TOKEN, &bToken, sizeof(bToken) },
+		{ CKA_PRIVATE, &bTrue, sizeof(bTrue) },
+		{ CKA_DERIVE, &bDerive, sizeof(bDerive) },
+		{ CKA_SENSITIVE, &bSensitive, sizeof(bSensitive) },
+		{ CKA_EXTRACTABLE, &bExtractable, sizeof(bExtractable) },
+		{ CKA_LABEL, label, sizeof(label) - 1 }
+	};
+	CK_ULONG count = 8;
+	if (ecParams != NULL)
+	{
+		attribs[count].type = CKA_EC_PARAMS;
+		attribs[count].pValue = &(*ecParams)[0];
+		attribs[count].ulValueLen = ecParams->size();
+		count++;
+	}
+
+	hKey = CK_INVALID_HANDLE;
+	return CRYPTOKI_F_PTR( C_UnwrapKey(hSession, pMechanism, hUnwrappingKey, (CK_BYTE_PTR)&wrapped[0], wrapped.size(), attribs, count, &hKey) );
+}
+
+// RFC 7748, sections 5.2 and 6: the published scalar multiplication vectors through ECDH
+void DeriveTests::testMontgomeryDeriveRFC7748(const char* alg)
+{
+#ifdef WITH_BOTAN
+	if (strcmp(alg, "X448") == 0)
+		return;
+#endif
+	CK_SESSION_HANDLE hSession = openMontgomerySession();
+	const bool x25519 = strcmp(alg, "X25519") == 0;
+	const MontgomeryVectors v = montgomeryVectors(alg);
+	CK_RV rv;
+
+	// Section 5.2: scalar, u-coordinate, output. The scalars are not clamped by the
+	// caller, and the second X25519 u-coordinate has its most significant bit set.
+	struct Vector { const char* scalar; const char* u; const char* out; };
+	std::vector<Vector> vectors;
+	if (x25519)
+	{
+		vectors.push_back({ "a546e36bf0527c9d3b16154b82465edd62144c0ac1fc5a18506a2244ba449ac4",
+				    "e6db6867583030db3594c1a424b15f7c726624ec26b3353b10a903a6d0ab1c4c",
+				    "c3da55379de9c6908e94ea4df28d084f32eccf03491c71f754b4075577a28552" });
+		vectors.push_back({ "4b66e9d4d1b4673c5ad22691957d6af5c11b6421e0ea01d42ca4169e7918ba0d",
+				    "e5210f12786811d3f4b7959d0538ae2c31dbe7106fc03c3efc4cd549c715a493",
+				    "95cbde9476e8907d7aade45cb4b873f88b595a68799fa152e6f8f7647aac7957" });
+	}
+	else
+	{
+		vectors.push_back({ "3d262fddf9ec8e88495266fea19a34d28882acef045104d0d1aae121700a779c984c24f8cdd78fbff44943eba368f54b29259a4f1c600ad3",
+				    "06fce640fa3487bfda5f6cf2d5263f8aad88334cbd07437f020f08f9814dc031ddbdc38c19c6da2583fa5429db94ada18aa7a7fb4ef8a086",
+				    "ce3e4ff95a60dc6697da1db1d85e6afbdf79b50a2412d7546d5f239fe14fbaadeb445fc66a01b0779d98223961111e21766282f73dd96b6f" });
+		vectors.push_back({ "203d494428b8399352665ddca42f9de8fef600908e0d461cb021f8c538345dd77c3e4806e25f46d3315c44e0a5b4371282dd2c8d5be3095f",
+				    "0fbcc2f993cd56d3305b0b7d9e55d4c1a8fb5dbb52f8e9a1e9b6201b165d015894e56c4d3570bee52fe205e28a78b91cdfbde71ce8d157db",
+				    "884a02576239ff7a2f2f63b2db6a9ff37047ac13568e1e30fe63c4a7ad1b3ee3a5700df34321d62077e63633c575c1c954514e99da7c179d" });
+	}
+	for (size_t i = 0; i < vectors.size(); i++)
+	{
+		CK_OBJECT_HANDLE hPrk = createMontgomeryPrivate(hSession, alg, fromHex(vectors[i].scalar), CK_TRUE, CK_FALSE, CK_TRUE);
+		CPPUNIT_ASSERT(deriveSecret(hSession, hPrk, fromHex(vectors[i].u)) == fromHex(vectors[i].out));
+		rv = CRYPTOKI_F_PTR( C_DestroyObject(hSession, hPrk) );
+		CPPUNIT_ASSERT(rv == CKR_OK);
+	}
+
+	// Section 5.2, iterated: k = u = base point, then (k, u) = (X(k, u), k).
+	// The results after 1 and 1000 iterations, the one million one is left out for speed.
+	std::vector<CK_BYTE> after1 = x25519 ? fromHex("422c8e7a6227d7bca1350b3e2bb7279f7897b87bb6854b783c60e80311ae3079")
+					     : fromHex("3f482c8a9f19b01e6c46ee9711d9dc14fd4bf67af30765c2ae2b846a4d23a8cd0db897086239492caf350b51f833868b9bc2b3bca9cf4113");
+	std::vector<CK_BYTE> after1000 = x25519 ? fromHex("684cf59ba83309552800ef566f2f4d3c1c3887c49360e3875f2eb94d99532c51")
+						: fromHex("aa3b4749d55b9daf1e5b00288826c467274ce3ebbdd5c17b975e09d4af6c67cf10d087202db88286e2b79fceea3ec353ef54faa26e219f38");
+	std::vector<CK_BYTE> k = v.base;
+	std::vector<CK_BYTE> u = v.base;
+	for (int i = 1; i <= 1000; i++)
+	{
+		CK_OBJECT_HANDLE hPrk = createMontgomeryPrivate(hSession, alg, k, CK_TRUE, CK_FALSE, CK_TRUE);
+		std::vector<CK_BYTE> next = deriveSecret(hSession, hPrk, u);
+		rv = CRYPTOKI_F_PTR( C_DestroyObject(hSession, hPrk) );
+		CPPUNIT_ASSERT(rv == CKR_OK);
+		u = k;
+		k = next;
+		if (i == 1) CPPUNIT_ASSERT(k == after1);
+	}
+	CPPUNIT_ASSERT(k == after1000);
+
+	// Sections 6.1 and 6.2: the public value is the private scalar times the base point
+	// and both sides agree on the shared secret
+	CK_OBJECT_HANDLE hAlice = createMontgomeryPrivate(hSession, alg, v.alicePriv, CK_TRUE, CK_FALSE, CK_TRUE);
+	CK_OBJECT_HANDLE hBob = createMontgomeryPrivate(hSession, alg, v.bobPriv, CK_TRUE, CK_FALSE, CK_TRUE);
+	CPPUNIT_ASSERT(deriveSecret(hSession, hAlice, v.base) == v.alicePub);
+	CPPUNIT_ASSERT(deriveSecret(hSession, hBob, v.base) == v.bobPub);
+	CPPUNIT_ASSERT(deriveSecret(hSession, hAlice, v.bobPub) == v.shared);
+	CPPUNIT_ASSERT(deriveSecret(hSession, hBob, v.alicePub) == v.shared);
+
+	// Section 5: u-coordinates in non-canonical form are processed as if reduced.
+	// For X25519 the most significant bit is ignored, and 9 + p = 2^255 - 10 is the base point.
+	if (x25519)
+	{
+		const char* nonCanonical[] = {
+			"0900000000000000000000000000000000000000000000000000000000000080",
+			"f6ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+			"f6ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+		};
+		for (size_t i = 0; i < sizeof(nonCanonical)/sizeof(nonCanonical[0]); i++)
+			CPPUNIT_ASSERT(deriveSecret(hSession, hAlice, fromHex(nonCanonical[i])) == v.alicePub);
+	}
+
+#ifndef WITH_BOTAN
+	// Section 6.1: peers of small order, u = 0 and u = 1, give an all zero secret that OpenSSL
+	// refuses. Botan hands the zero secret out, so there is nothing to check for it.
+	std::vector<CK_BYTE> zero(v.base.size(), 0);
+	std::vector<CK_BYTE> one(v.base.size(), 0);
+	one[0] = 1;
+	std::vector<CK_BYTE> secret;
+	CPPUNIT_ASSERT(tryDeriveSecret(hSession, hAlice, zero, secret) != CKR_OK);
+	CPPUNIT_ASSERT(tryDeriveSecret(hSession, hAlice, one, secret) != CKR_OK);
+#endif
+}
+
+// Known answer wrapping of the private key of RFC 7748 Alice, in PKCS#8, and unwrapping of the blobs
+void DeriveTests::testMontgomeryWrapKnownAnswer(const char* alg)
+{
+#ifdef WITH_BOTAN
+	if (strcmp(alg, "X448") == 0)
+		return;
+#endif
+	CK_SESSION_HANDLE hSession = openMontgomerySession();
+	const MontgomeryVectors v = montgomeryVectors(alg);
+	std::vector<CK_BYTE> iv = wrapIvValue();
+	CK_RV rv;
+
+	CK_OBJECT_HANDLE hKek = createAesWrapKey(hSession, wrapKekValue(), CK_TRUE, CK_TRUE);
+	// Sensitive keys can be wrapped as long as they are extractable
+	CK_OBJECT_HANDLE hAlice = createMontgomeryPrivate(hSession, alg, v.alicePriv, CK_TRUE, CK_TRUE, CK_TRUE);
+
+	struct Case { CK_MECHANISM mechanism; const std::vector<CK_BYTE>* expected; };
+	std::vector<Case> cases;
+#ifdef HAVE_AES_KEY_WRAP
+	cases.push_back({ { CKM_AES_KEY_WRAP, NULL_PTR, 0 }, &v.wrapKw });
+#endif
+#ifdef HAVE_AES_KEY_WRAP_PAD
+	cases.push_back({ { CKM_AES_KEY_WRAP_PAD, NULL_PTR, 0 }, &v.wrapKwp });
+#endif
+	cases.push_back({ { CKM_AES_CBC_PAD, &iv[0], (CK_ULONG)iv.size() }, &v.wrapCbcPad });
+
+	for (size_t i = 0; i < cases.size(); i++)
+	{
+		CK_MECHANISM mechanism = cases[i].mechanism;
+		const std::vector<CK_BYTE>& expected = *cases[i].expected;
+
+		// The length query
+		CK_ULONG len = 0;
+		rv = CRYPTOKI_F_PTR( C_WrapKey(hSession, &mechanism, hKek, hAlice, NULL_PTR, &len) );
+		CPPUNIT_ASSERT(rv == CKR_OK);
+		CPPUNIT_ASSERT(len == expected.size());
+
+		// A buffer that is too small
+		std::vector<CK_BYTE> wrapped(len);
+		CK_ULONG small = len - 1;
+		rv = CRYPTOKI_F_PTR( C_WrapKey(hSession, &mechanism, hKek, hAlice, &wrapped[0], &small) );
+		CPPUNIT_ASSERT(rv == CKR_BUFFER_TOO_SMALL);
+		CPPUNIT_ASSERT(small == len);
+
+		// The wrapped key is the one of the vector
+		rv = CRYPTOKI_F_PTR( C_WrapKey(hSession, &mechanism, hKek, hAlice, &wrapped[0], &len) );
+		CPPUNIT_ASSERT(rv == CKR_OK);
+		CPPUNIT_ASSERT(len == expected.size());
+		CPPUNIT_ASSERT(wrapped == expected);
+
+		// And the vector unwraps to the same key, which agrees with Bob
+		CK_OBJECT_HANDLE hKey;
+		rv = unwrapMontgomeryKey(hSession, &mechanism, hKek, expected, CKK_EC_MONTGOMERY, NULL, CK_FALSE, CK_TRUE, CK_FALSE, CK_TRUE, hKey);
+		CPPUNIT_ASSERT(rv == CKR_OK);
+		CPPUNIT_ASSERT(hKey != CK_INVALID_HANDLE);
+		CPPUNIT_ASSERT(deriveSecret(hSession, hKey, v.bobPub) == v.shared);
+		CPPUNIT_ASSERT(deriveSecret(hSession, hKey, v.base) == v.alicePub);
+	}
+}
+
+// The attributes of unwrapped Montgomery keys
+void DeriveTests::testMontgomeryUnwrapAttributes(const char* alg)
+{
+#ifdef WITH_BOTAN
+	if (strcmp(alg, "X448") == 0)
+		return;
+#endif
+#ifdef HAVE_AES_KEY_WRAP
+	CK_SESSION_HANDLE hSession = openMontgomerySession();
+	const MontgomeryVectors v = montgomeryVectors(alg);
+	std::vector<CK_BYTE> oid = montgomeryOid(alg);
+	CK_MECHANISM wrap = { CKM_AES_KEY_WRAP, NULL_PTR, 0 };
+	CK_OBJECT_HANDLE hKek = createAesWrapKey(hSession, wrapKekValue(), CK_TRUE, CK_TRUE);
+	CK_OBJECT_HANDLE hKey;
+	CK_RV rv;
+
+	// A sensitive, not extractable token key
+	rv = unwrapMontgomeryKey(hSession, &wrap, hKek, v.wrapKw, CKK_EC_MONTGOMERY, NULL, CK_TRUE, CK_TRUE, CK_FALSE, CK_TRUE, hKey);
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	CPPUNIT_ASSERT(getUlongAttr(getAttr(hSession, hKey, CKA_CLASS)) == CKO_PRIVATE_KEY);
+	CPPUNIT_ASSERT(getUlongAttr(getAttr(hSession, hKey, CKA_KEY_TYPE)) == CKK_EC_MONTGOMERY);
+	CPPUNIT_ASSERT(getBoolAttr(getAttr(hSession, hKey, CKA_TOKEN)));
+	CPPUNIT_ASSERT(getBoolAttr(getAttr(hSession, hKey, CKA_DERIVE)));
+	CPPUNIT_ASSERT(!getBoolAttr(getAttr(hSession, hKey, CKA_SIGN)));
+	CPPUNIT_ASSERT(getBoolAttr(getAttr(hSession, hKey, CKA_SENSITIVE)));
+	CPPUNIT_ASSERT(!getBoolAttr(getAttr(hSession, hKey, CKA_EXTRACTABLE)));
+	CPPUNIT_ASSERT(!getBoolAttr(getAttr(hSession, hKey, CKA_LOCAL)));
+	CPPUNIT_ASSERT(!getBoolAttr(getAttr(hSession, hKey, CKA_ALWAYS_SENSITIVE)));
+	CPPUNIT_ASSERT(!getBoolAttr(getAttr(hSession, hKey, CKA_NEVER_EXTRACTABLE)));
+	CPPUNIT_ASSERT(sameCurve(getAttr(hSession, hKey, CKA_EC_PARAMS), alg, oid));
+	CK_ATTRIBUTE valAttr = { CKA_VALUE, NULL_PTR, 0 };
+	rv = CRYPTOKI_F_PTR( C_GetAttributeValue(hSession, hKey, &valAttr, 1) );
+	CPPUNIT_ASSERT(rv == CKR_ATTRIBUTE_SENSITIVE);
+	CPPUNIT_ASSERT(deriveSecret(hSession, hKey, v.bobPub) == v.shared);
+
+	// A not extractable key can not be wrapped again
+	CK_BYTE wrapped[256];
+	CK_ULONG wrappedLen = sizeof(wrapped);
+	rv = CRYPTOKI_F_PTR( C_WrapKey(hSession, &wrap, hKek, hKey, wrapped, &wrappedLen) );
+	CPPUNIT_ASSERT(rv == CKR_KEY_UNEXTRACTABLE);
+
+	// The key is still there, and still usable, after a reload of the token
+	rv = CRYPTOKI_F_PTR( C_Finalize(NULL_PTR) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	rv = CRYPTOKI_F_PTR( C_Initialize(NULL_PTR) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	rv = CRYPTOKI_F_PTR( C_OpenSession(m_initializedTokenSlotID, CKF_SERIAL_SESSION | CKF_RW_SESSION, NULL_PTR, NULL_PTR, &hSession) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	rv = CRYPTOKI_F_PTR( C_Login(hSession,CKU_USER,m_userPin1,m_userPin1Length) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	CK_OBJECT_CLASS privClass = CKO_PRIVATE_KEY;
+	CK_BYTE label[] = "montgomery-unwrap";
+	CK_ATTRIBUTE find[] = {
+		{ CKA_CLASS, &privClass, sizeof(privClass) },
+		{ CKA_LABEL, label, sizeof(label) - 1 }
+	};
+	CK_OBJECT_HANDLE found[2];
+	CK_ULONG nFound = 0;
+	rv = CRYPTOKI_F_PTR( C_FindObjectsInit(hSession, find, 2) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	rv = CRYPTOKI_F_PTR( C_FindObjects(hSession, found, 2, &nFound) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	rv = CRYPTOKI_F_PTR( C_FindObjectsFinal(hSession) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	CPPUNIT_ASSERT(nFound == 1);
+	hKey = found[0];
+
+	CPPUNIT_ASSERT(getUlongAttr(getAttr(hSession, hKey, CKA_KEY_TYPE)) == CKK_EC_MONTGOMERY);
+	CPPUNIT_ASSERT(getBoolAttr(getAttr(hSession, hKey, CKA_DERIVE)));
+	CPPUNIT_ASSERT(!getBoolAttr(getAttr(hSession, hKey, CKA_EXTRACTABLE)));
+	CPPUNIT_ASSERT(sameCurve(getAttr(hSession, hKey, CKA_EC_PARAMS), alg, oid));
+	CPPUNIT_ASSERT(deriveSecret(hSession, hKey, v.bobPub) == v.shared);
+	CPPUNIT_ASSERT(deriveSecret(hSession, hKey, v.base) == v.alicePub);
+	rv = CRYPTOKI_F_PTR( C_DestroyObject(hSession, hKey) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	// An extractable session key without CKA_DERIVE: wrapping gives the blob back, deriving is refused
+	hKek = createAesWrapKey(hSession, wrapKekValue(), CK_TRUE, CK_TRUE);
+	rv = unwrapMontgomeryKey(hSession, &wrap, hKek, v.wrapKw, CKK_EC_MONTGOMERY, NULL, CK_FALSE, CK_FALSE, CK_TRUE, CK_FALSE, hKey);
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	CPPUNIT_ASSERT(!getBoolAttr(getAttr(hSession, hKey, CKA_DERIVE)));
+	CPPUNIT_ASSERT(!getBoolAttr(getAttr(hSession, hKey, CKA_TOKEN)));
+	CPPUNIT_ASSERT(getAttr(hSession, hKey, CKA_VALUE) == v.alicePriv);
+	std::vector<CK_BYTE> secret;
+	CPPUNIT_ASSERT(tryDeriveSecret(hSession, hKey, v.bobPub, secret) == CKR_KEY_FUNCTION_NOT_PERMITTED);
+	wrappedLen = sizeof(wrapped);
+	rv = CRYPTOKI_F_PTR( C_WrapKey(hSession, &wrap, hKek, hKey, wrapped, &wrappedLen) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	CPPUNIT_ASSERT(std::vector<CK_BYTE>(wrapped, wrapped + wrappedLen) == v.wrapKw);
+#endif
+}
+
+// Wrapping and unwrapping Montgomery keys that is refused
+void DeriveTests::testMontgomeryWrapUnwrapNegative(const char* alg)
+{
+#ifdef WITH_BOTAN
+	if (strcmp(alg, "X448") == 0)
+		return;
+#endif
+#ifdef HAVE_AES_KEY_WRAP
+	CK_SESSION_HANDLE hSession = openMontgomerySession();
+	const MontgomeryVectors v = montgomeryVectors(alg);
+	std::vector<CK_BYTE> oid = montgomeryOid(alg);
+	CK_MECHANISM wrap = { CKM_AES_KEY_WRAP, NULL_PTR, 0 };
+	CK_OBJECT_HANDLE hKek = createAesWrapKey(hSession, wrapKekValue(), CK_TRUE, CK_TRUE);
+	CK_OBJECT_HANDLE hKey;
+	CK_BYTE wrapped[256];
+	CK_ULONG wrappedLen;
+	CK_RV rv;
+
+	// Not extractable keys are not wrapped
+	CK_OBJECT_HANDLE hFixed = createMontgomeryPrivate(hSession, alg, v.alicePriv, CK_TRUE, CK_FALSE, CK_TRUE);
+	wrappedLen = sizeof(wrapped);
+	rv = CRYPTOKI_F_PTR( C_WrapKey(hSession, &wrap, hKek, hFixed, wrapped, &wrappedLen) );
+	CPPUNIT_ASSERT(rv == CKR_KEY_UNEXTRACTABLE);
+
+	// Public keys are not wrapped, they are not extractable either
+	CK_OBJECT_HANDLE hPuk, hPrk;
+	rv = generateMontgomeryKeyPair(alg, hSession, IN_SESSION, IS_PUBLIC, IN_SESSION, IS_PUBLIC, hPuk, hPrk);
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	wrappedLen = sizeof(wrapped);
+	rv = CRYPTOKI_F_PTR( C_WrapKey(hSession, &wrap, hKek, hPuk, wrapped, &wrappedLen) );
+	CPPUNIT_ASSERT(rv == CKR_KEY_NOT_WRAPPABLE || rv == CKR_KEY_UNEXTRACTABLE);
+
+	// The keys that wrap and unwrap need the permission to do so
+	CK_OBJECT_HANDLE hAlice = createMontgomeryPrivate(hSession, alg, v.alicePriv, CK_TRUE, CK_TRUE, CK_TRUE);
+	CK_OBJECT_HANDLE hNoWrap = createAesWrapKey(hSession, wrapKekValue(), CK_FALSE, CK_TRUE);
+	CK_OBJECT_HANDLE hNoUnwrap = createAesWrapKey(hSession, wrapKekValue(), CK_TRUE, CK_FALSE);
+	wrappedLen = sizeof(wrapped);
+	rv = CRYPTOKI_F_PTR( C_WrapKey(hSession, &wrap, hNoWrap, hAlice, wrapped, &wrappedLen) );
+	CPPUNIT_ASSERT(rv == CKR_KEY_FUNCTION_NOT_PERMITTED);
+	rv = unwrapMontgomeryKey(hSession, &wrap, hNoUnwrap, v.wrapKw, CKK_EC_MONTGOMERY, NULL, CK_FALSE, CK_TRUE, CK_FALSE, CK_TRUE, hKey);
+	CPPUNIT_ASSERT(rv == CKR_KEY_FUNCTION_NOT_PERMITTED);
+	CPPUNIT_ASSERT(hKey == CK_INVALID_HANDLE);
+
+	// Wrapped key blobs of the wrong size
+	std::vector<CK_BYTE> blob = v.wrapKw;
+	std::vector<CK_BYTE> shorter(blob.begin(), blob.end() - 1);
+	rv = unwrapMontgomeryKey(hSession, &wrap, hKek, shorter, CKK_EC_MONTGOMERY, NULL, CK_FALSE, CK_TRUE, CK_FALSE, CK_TRUE, hKey);
+	CPPUNIT_ASSERT(rv == CKR_WRAPPED_KEY_LEN_RANGE);
+	CPPUNIT_ASSERT(hKey == CK_INVALID_HANDLE);
+	shorter.assign(blob.begin(), blob.begin() + 16);
+	rv = unwrapMontgomeryKey(hSession, &wrap, hKek, shorter, CKK_EC_MONTGOMERY, NULL, CK_FALSE, CK_TRUE, CK_FALSE, CK_TRUE, hKey);
+	CPPUNIT_ASSERT(rv == CKR_WRAPPED_KEY_LEN_RANGE);
+	CPPUNIT_ASSERT(hKey == CK_INVALID_HANDLE);
+	shorter.assign(blob.begin(), blob.end() - 8);
+	rv = unwrapMontgomeryKey(hSession, &wrap, hKek, shorter, CKK_EC_MONTGOMERY, NULL, CK_FALSE, CK_TRUE, CK_FALSE, CK_TRUE, hKey);
+	CPPUNIT_ASSERT(rv != CKR_OK);
+	CPPUNIT_ASSERT(hKey == CK_INVALID_HANDLE);
+
+	// A damaged blob fails the integrity check of the key wrap
+	for (size_t i = 0; i < blob.size(); i += 11)
+	{
+		std::vector<CK_BYTE> damaged = blob;
+		damaged[i] ^= 0x01;
+		rv = unwrapMontgomeryKey(hSession, &wrap, hKek, damaged, CKK_EC_MONTGOMERY, NULL, CK_FALSE, CK_TRUE, CK_FALSE, CK_TRUE, hKey);
+		CPPUNIT_ASSERT(rv != CKR_OK);
+		CPPUNIT_ASSERT(hKey == CK_INVALID_HANDLE);
+	}
+
+	// Wrapped data that is no private key: a generic secret of the size of one
+	CK_OBJECT_CLASS secretClass = CKO_SECRET_KEY;
+	CK_KEY_TYPE secretType = CKK_GENERIC_SECRET;
+	CK_BBOOL bFalse = CK_FALSE;
+	CK_BBOOL bTrue = CK_TRUE;
+	std::vector<CK_BYTE> secretValue(48, 0x5a);
+	CK_ATTRIBUTE secretAttribs[] = {
+		{ CKA_CLASS, &secretClass, sizeof(secretClass) },
+		{ CKA_KEY_TYPE, &secretType, sizeof(secretType) },
+		{ CKA_TOKEN, &bFalse, sizeof(bFalse) },
+		{ CKA_EXTRACTABLE, &bTrue, sizeof(bTrue) },
+		{ CKA_SENSITIVE, &bFalse, sizeof(bFalse) },
+		{ CKA_VALUE, &secretValue[0], secretValue.size() }
+	};
+	CK_OBJECT_HANDLE hSecret = CK_INVALID_HANDLE;
+	rv = CRYPTOKI_F_PTR( C_CreateObject(hSession, secretAttribs, 6, &hSecret) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	wrappedLen = sizeof(wrapped);
+	rv = CRYPTOKI_F_PTR( C_WrapKey(hSession, &wrap, hKek, hSecret, wrapped, &wrappedLen) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	std::vector<CK_BYTE> notAKey(wrapped, wrapped + wrappedLen);
+	rv = unwrapMontgomeryKey(hSession, &wrap, hKek, notAKey, CKK_EC_MONTGOMERY, NULL, CK_FALSE, CK_TRUE, CK_FALSE, CK_TRUE, hKey);
+	CPPUNIT_ASSERT(rv != CKR_OK);
+	CPPUNIT_ASSERT(hKey == CK_INVALID_HANDLE);
+
+	// The key of the other family, an Ed25519 private key, is not a Montgomery key
+	std::vector<CK_BYTE> ed25519 = montgomeryOid("Ed25519");
+	CK_MECHANISM gen = { CKM_EC_EDWARDS_KEY_PAIR_GEN, NULL_PTR, 0 };
+	CK_ATTRIBUTE pukAttribs[] = {
+		{ CKA_EC_PARAMS, &ed25519[0], ed25519.size() },
+		{ CKA_TOKEN, &bFalse, sizeof(bFalse) }
+	};
+	CK_ATTRIBUTE prkAttribs[] = {
+		{ CKA_TOKEN, &bFalse, sizeof(bFalse) },
+		{ CKA_SENSITIVE, &bFalse, sizeof(bFalse) },
+		{ CKA_EXTRACTABLE, &bTrue, sizeof(bTrue) }
+	};
+	CK_OBJECT_HANDLE hEdPuk, hEdPrk;
+	rv = CRYPTOKI_F_PTR( C_GenerateKeyPair(hSession, &gen, pukAttribs, 2, prkAttribs, 3, &hEdPuk, &hEdPrk) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	wrappedLen = sizeof(wrapped);
+	rv = CRYPTOKI_F_PTR( C_WrapKey(hSession, &wrap, hKek, hEdPrk, wrapped, &wrappedLen) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	std::vector<CK_BYTE> edBlob(wrapped, wrapped + wrappedLen);
+	rv = unwrapMontgomeryKey(hSession, &wrap, hKek, edBlob, CKK_EC_MONTGOMERY, NULL, CK_FALSE, CK_TRUE, CK_FALSE, CK_TRUE, hKey);
+	CPPUNIT_ASSERT(rv != CKR_OK);
+	CPPUNIT_ASSERT(hKey == CK_INVALID_HANDLE);
+
+	// The curve is the one of the wrapped key, the template can not say otherwise
+	std::vector<CK_BYTE> other = montgomeryOid(strcmp(alg, "X25519") == 0 ? "X448" : "X25519");
+	rv = unwrapMontgomeryKey(hSession, &wrap, hKek, v.wrapKw, CKK_EC_MONTGOMERY, &other, CK_FALSE, CK_TRUE, CK_FALSE, CK_TRUE, hKey);
+	CPPUNIT_ASSERT(rv == CKR_ATTRIBUTE_READ_ONLY);
+	CPPUNIT_ASSERT(hKey == CK_INVALID_HANDLE);
+	rv = unwrapMontgomeryKey(hSession, &wrap, hKek, v.wrapKw, CKK_EC_MONTGOMERY, &oid, CK_FALSE, CK_TRUE, CK_FALSE, CK_TRUE, hKey);
+	CPPUNIT_ASSERT(rv == CKR_ATTRIBUTE_READ_ONLY);
+	CPPUNIT_ASSERT(hKey == CK_INVALID_HANDLE);
+
+	// Nothing was left behind
+	rv = unwrapMontgomeryKey(hSession, &wrap, hKek, v.wrapKw, CKK_EC_MONTGOMERY, NULL, CK_FALSE, CK_TRUE, CK_FALSE, CK_TRUE, hKey);
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	CPPUNIT_ASSERT(deriveSecret(hSession, hKey, v.bobPub) == v.shared);
+#endif
+}
+
+// A Montgomery key travels under an RSA key with CKM_RSA_AES_KEY_WRAP, but not with the
+// mechanisms that are for secret keys only
+void DeriveTests::testMontgomeryWrapRSA(const char* alg)
+{
+#ifdef WITH_BOTAN
+	if (strcmp(alg, "X448") == 0)
+		return;
+#endif
+	CK_SESSION_HANDLE hSession = openMontgomerySession();
+	const MontgomeryVectors v = montgomeryVectors(alg);
+	CK_RV rv;
+
+	CK_MECHANISM genRsa = { CKM_RSA_PKCS_KEY_PAIR_GEN, NULL_PTR, 0 };
+	CK_ULONG bits = 2048;
+	CK_BYTE exponent[] = { 0x01, 0x00, 0x01 };
+	CK_BBOOL bTrue = CK_TRUE;
+	CK_BBOOL bFalse = CK_FALSE;
+	CK_ATTRIBUTE rsaPukAttribs[] = {
+		{ CKA_TOKEN, &bFalse, sizeof(bFalse) },
+		{ CKA_WRAP, &bTrue, sizeof(bTrue) },
+		{ CKA_MODULUS_BITS, &bits, sizeof(bits) },
+		{ CKA_PUBLIC_EXPONENT, exponent, sizeof(exponent) }
+	};
+	CK_ATTRIBUTE rsaPrkAttribs[] = {
+		{ CKA_TOKEN, &bFalse, sizeof(bFalse) },
+		{ CKA_PRIVATE, &bTrue, sizeof(bTrue) },
+		{ CKA_UNWRAP, &bTrue, sizeof(bTrue) }
+	};
+	CK_OBJECT_HANDLE hRsaPuk = CK_INVALID_HANDLE, hRsaPrk = CK_INVALID_HANDLE;
+	rv = CRYPTOKI_F_PTR( C_GenerateKeyPair(hSession, &genRsa, rsaPukAttribs, 4, rsaPrkAttribs, 3, &hRsaPuk, &hRsaPrk) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	CK_OBJECT_HANDLE hAlice = createMontgomeryPrivate(hSession, alg, v.alicePriv, CK_TRUE, CK_TRUE, CK_TRUE);
+
+	CK_RSA_PKCS_OAEP_PARAMS oaepParams = { CKM_SHA_1, CKG_MGF1_SHA1, CKZ_DATA_SPECIFIED, NULL_PTR, 0 };
+	CK_RSA_AES_KEY_WRAP_PARAMS rsaAesParams = { 256, &oaepParams };
+	CK_MECHANISM rsaAesWrap = { CKM_RSA_AES_KEY_WRAP, &rsaAesParams, sizeof(rsaAesParams) };
+	CK_BYTE wrapped[1024];
+	CK_ULONG wrappedLen = sizeof(wrapped);
+	rv = CRYPTOKI_F_PTR( C_WrapKey(hSession, &rsaAesWrap, hRsaPuk, hAlice, wrapped, &wrappedLen) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	CPPUNIT_ASSERT(wrappedLen > 256);
+
+	CK_OBJECT_HANDLE hKey;
+	rv = unwrapMontgomeryKey(hSession, &rsaAesWrap, hRsaPrk, std::vector<CK_BYTE>(wrapped, wrapped + wrappedLen), CKK_EC_MONTGOMERY, NULL, CK_FALSE, CK_TRUE, CK_FALSE, CK_TRUE, hKey);
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	CPPUNIT_ASSERT(deriveSecret(hSession, hKey, v.bobPub) == v.shared);
+	CPPUNIT_ASSERT(deriveSecret(hSession, hKey, v.base) == v.alicePub);
+
+	// CKM_RSA_PKCS and CKM_RSA_PKCS_OAEP are for secret keys
+	CK_MECHANISM rsaPkcs = { CKM_RSA_PKCS, NULL_PTR, 0 };
+	wrappedLen = sizeof(wrapped);
+	rv = CRYPTOKI_F_PTR( C_WrapKey(hSession, &rsaPkcs, hRsaPuk, hAlice, wrapped, &wrappedLen) );
+	CPPUNIT_ASSERT(rv == CKR_KEY_NOT_WRAPPABLE);
+	CK_MECHANISM rsaOaep = { CKM_RSA_PKCS_OAEP, &oaepParams, sizeof(oaepParams) };
+	wrappedLen = sizeof(wrapped);
+	rv = CRYPTOKI_F_PTR( C_WrapKey(hSession, &rsaOaep, hRsaPuk, hAlice, wrapped, &wrappedLen) );
+	CPPUNIT_ASSERT(rv == CKR_KEY_NOT_WRAPPABLE);
 }
 #endif
 

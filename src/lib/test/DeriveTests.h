@@ -52,6 +52,11 @@ class DeriveTests : public TestsBase
 	CPPUNIT_TEST_PARAMETERIZED(testMontgomeryCurveChecks, {"X25519", "X448"});
 	CPPUNIT_TEST_PARAMETERIZED(testMontgomeryTokenPersistence, {"X25519", "X448"});
 	CPPUNIT_TEST_PARAMETERIZED(testMontgomeryWrapUnwrap, {"X25519", "X448"});
+	CPPUNIT_TEST_PARAMETERIZED(testMontgomeryDeriveRFC7748, {"X25519", "X448"});
+	CPPUNIT_TEST_PARAMETERIZED(testMontgomeryWrapKnownAnswer, {"X25519", "X448"});
+	CPPUNIT_TEST_PARAMETERIZED(testMontgomeryUnwrapAttributes, {"X25519", "X448"});
+	CPPUNIT_TEST_PARAMETERIZED(testMontgomeryWrapUnwrapNegative, {"X25519", "X448"});
+	CPPUNIT_TEST_PARAMETERIZED(testMontgomeryWrapRSA, {"X25519", "X448"});
 	CPPUNIT_TEST_PARAMETERIZED(testLegacyEdwardsDerive, {"X25519", "X448"});
 #endif
 	CPPUNIT_TEST(testSymDerive);
@@ -72,6 +77,11 @@ public:
 	void testMontgomeryCurveChecks(const char* alg);
 	void testMontgomeryTokenPersistence(const char* alg);
 	void testMontgomeryWrapUnwrap(const char* alg);
+	void testMontgomeryDeriveRFC7748(const char* alg);
+	void testMontgomeryWrapKnownAnswer(const char* alg);
+	void testMontgomeryUnwrapAttributes(const char* alg);
+	void testMontgomeryWrapUnwrapNegative(const char* alg);
+	void testMontgomeryWrapRSA(const char* alg);
 	void testLegacyEdwardsDerive(const char* alg);
 #endif
 	void testSymDerive();
@@ -99,6 +109,10 @@ protected:
 	std::vector<CK_BYTE> montgomeryOid(const char* alg);
 	std::vector<CK_BYTE> getAttr(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hObject, CK_ATTRIBUTE_TYPE type);
 	std::vector<CK_BYTE> deriveSecret(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hPrivateKey, const std::vector<CK_BYTE>& peerPoint);
+	CK_RV tryDeriveSecret(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hPrivateKey, const std::vector<CK_BYTE>& peerPoint, std::vector<CK_BYTE>& secret);
+	CK_OBJECT_HANDLE createMontgomeryPrivate(CK_SESSION_HANDLE hSession, const char* alg, const std::vector<CK_BYTE>& scalar, CK_BBOOL bSensitive, CK_BBOOL bExtractable, CK_BBOOL bDerive);
+	CK_OBJECT_HANDLE createAesWrapKey(CK_SESSION_HANDLE hSession, const std::vector<CK_BYTE>& value, CK_BBOOL bWrap, CK_BBOOL bUnwrap);
+	CK_RV unwrapMontgomeryKey(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism, CK_OBJECT_HANDLE hUnwrappingKey, const std::vector<CK_BYTE>& wrapped, CK_KEY_TYPE keyType, std::vector<CK_BYTE>* ecParams, CK_BBOOL bToken, CK_BBOOL bSensitive, CK_BBOOL bExtractable, CK_BBOOL bDerive, CK_OBJECT_HANDLE& hKey);
 #endif
 	bool compareSecret(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hKey1, CK_OBJECT_HANDLE hKey2);
 	void symDerive(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hKey, CK_OBJECT_HANDLE &hDerive, CK_MECHANISM_TYPE mechType, CK_KEY_TYPE keyType);

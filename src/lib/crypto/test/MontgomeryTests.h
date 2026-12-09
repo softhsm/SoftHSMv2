@@ -26,6 +26,13 @@ class MontgomeryTests : public CppUnit::TestFixture
 	CPPUNIT_TEST(testDerivation);
 	CPPUNIT_TEST(testDeriveKnownVectorX25519);
 	CPPUNIT_TEST(testDeriveKnownVectorX448);
+	CPPUNIT_TEST(testDeriveRFC7748Section52);
+	CPPUNIT_TEST(testDeriveRFC7748Iterated);
+	CPPUNIT_TEST(testPublicValueFromPrivate);
+	CPPUNIT_TEST(testNonCanonicalUCoordinate);
+	CPPUNIT_TEST(testLowOrderPoints);
+	CPPUNIT_TEST(testPKCS8Vectors);
+	CPPUNIT_TEST(testPKCS8Malformed);
 	CPPUNIT_TEST(testUnsupportedOperations);
 	CPPUNIT_TEST_SUITE_END();
 
@@ -37,13 +44,23 @@ public:
 	void testDerivation();
 	void testDeriveKnownVectorX25519();
 	void testDeriveKnownVectorX448();
+	void testDeriveRFC7748Section52();
+	void testDeriveRFC7748Iterated();
+	void testPublicValueFromPrivate();
+	void testNonCanonicalUCoordinate();
+	void testLowOrderPoints();
+	void testPKCS8Vectors();
+	void testPKCS8Malformed();
 	void testUnsupportedOperations();
 
 	void setUp();
 	void tearDown();
 
 private:
-	// Derive the secret of a private scalar and a peer public value, all hex
+	// Derive the secret of a private scalar and a peer public value. Returns false when refused.
+	bool deriveSecret(const char* ec, const ByteString& k, const ByteString& peer, ByteString& secret);
+
+	// Check the secret of a private scalar and a peer public value, all hex
 	void checkKnownVector(const char* ec, const char* k, const char* peer, const char* secret);
 
 	// Montgomery key agreement instance
