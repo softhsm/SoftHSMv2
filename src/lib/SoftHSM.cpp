@@ -12075,6 +12075,14 @@ CK_RV SoftHSM::generateEC
 		return CKR_TEMPLATE_INCOMPLETE;
 	}
 
+	// PKCS#11 3.0, 6.3.10 and 6.3.11: Edwards and Montgomery curves are only generated
+	// by their own mechanisms
+	if (MontgomeryUtil::getCurveFamily(params) != MontgomeryUtil::UnknownCurve)
+	{
+		INFO_MSG("The curve in pPublicKeyTemplate is an Edwards or Montgomery curve");
+		return CKR_CURVE_NOT_SUPPORTED;
+	}
+
 	// Set the parameters
 	ECParameters p;
 	p.setEC(params);

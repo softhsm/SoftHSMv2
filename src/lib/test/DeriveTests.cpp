@@ -1173,6 +1173,23 @@ void DeriveTests::testMontgomeryCurveChecks(const char* alg)
 	rv = generateMontgomeryKeyPairWith(CKM_EC_EDWARDS_KEY_PAIR_GEN, CKK_EC_MONTGOMERY, ed25519, hSession, hPuk, hPrk);
 	CPPUNIT_ASSERT(rv == CKR_TEMPLATE_INCONSISTENT);
 
+	// PKCS#11 3.0, 6.3.10 and 6.3.11: the generic EC mechanism fails for these curves
+	std::vector<CK_BYTE> montgomeryName = { 0x13, 0x0a, 'c', 'u', 'r', 'v', 'e', '2', '5', '5', '1', '9' };
+	rv = generateMontgomeryKeyPairWith(CKM_EC_KEY_PAIR_GEN, CKK_EC, montgomery, hSession, hPuk, hPrk);
+	CPPUNIT_ASSERT(rv == CKR_CURVE_NOT_SUPPORTED);
+	CPPUNIT_ASSERT(hPuk == CK_INVALID_HANDLE && hPrk == CK_INVALID_HANDLE);
+	rv = generateMontgomeryKeyPairWith(CKM_EC_KEY_PAIR_GEN, CKK_EC, ed25519, hSession, hPuk, hPrk);
+	CPPUNIT_ASSERT(rv == CKR_CURVE_NOT_SUPPORTED);
+	rv = generateMontgomeryKeyPairWith(CKM_EC_KEY_PAIR_GEN, CKK_EC, ed448, hSession, hPuk, hPrk);
+	CPPUNIT_ASSERT(rv == CKR_CURVE_NOT_SUPPORTED);
+	rv = generateMontgomeryKeyPairWith(CKM_EC_KEY_PAIR_GEN, CKK_EC, montgomeryName, hSession, hPuk, hPrk);
+	CPPUNIT_ASSERT(rv == CKR_CURVE_NOT_SUPPORTED);
+	rv = generateMontgomeryKeyPairWith(CKM_EC_KEY_PAIR_GEN, CKK_EC, edwardsName, hSession, hPuk, hPrk);
+	CPPUNIT_ASSERT(rv == CKR_CURVE_NOT_SUPPORTED);
+	// ... while an ordinary curve still works
+	rv = generateMontgomeryKeyPairWith(CKM_EC_KEY_PAIR_GEN, CKK_EC, p256, hSession, hPuk, hPrk);
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
 	// The curve is required
 	CK_MECHANISM gen = { CKM_EC_MONTGOMERY_KEY_PAIR_GEN, NULL_PTR, 0 };
 	rv = CRYPTOKI_F_PTR( C_GenerateKeyPair(hSession, &gen, NULL_PTR, 0, NULL_PTR, 0, &hPuk, &hPrk) );
