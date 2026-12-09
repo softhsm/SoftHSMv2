@@ -203,55 +203,45 @@ void OSSLEDPublicKey::createOSSLKey()
 {
 	if (pkey != NULL) return;
 
-	ByteString der;
-	ByteString raw = DERUTIL::octet2Raw(a);
-	size_t len = raw.size();
-	if (len == 0) return;
-
+	size_t keyLength;
+	const unsigned char* prefix;
 	switch (nid) {
 	case NID_X25519:
-		if (len != X25519_KEYLEN)
-		{
-			ERROR_MSG("Invalid size. Expected: %lu, Actual: %lu", X25519_KEYLEN, len);
-			return;
-		}
-		der.resize(PREFIXLEN + X25519_KEYLEN);
-		memcpy(&der[0], x25519_prefix, PREFIXLEN);
-		memcpy(&der[PREFIXLEN], raw.const_byte_str(), X25519_KEYLEN);
+		keyLength = X25519_KEYLEN;
+		prefix = x25519_prefix;
 		break;
 	case NID_ED25519:
-		if (len != X25519_KEYLEN)
-		{
-			ERROR_MSG("Invalid size. Expected: %lu, Actual: %lu", X25519_KEYLEN, len);
-			return;
-		}
-		der.resize(PREFIXLEN + X25519_KEYLEN);
-		memcpy(&der[0], ed25519_prefix, PREFIXLEN);
-		memcpy(&der[PREFIXLEN], raw.const_byte_str(), X25519_KEYLEN);
+		keyLength = X25519_KEYLEN;
+		prefix = ed25519_prefix;
 		break;
 	case NID_X448:
-		if (len != X448_KEYLEN)
-		{
-			ERROR_MSG("Invalid size. Expected: %lu, Actual: %lu", X448_KEYLEN, len);
-			return;
-		}
-		der.resize(PREFIXLEN + X448_KEYLEN);
-		memcpy(&der[0], x448_prefix, PREFIXLEN);
-		memcpy(&der[PREFIXLEN], raw.const_byte_str(), X448_KEYLEN);
+		keyLength = X448_KEYLEN;
+		prefix = x448_prefix;
 		break;
 	case NID_ED448:
-		if (len != ED448_KEYLEN)
-		{
-			ERROR_MSG("Invalid size. Expected: %lu, Actual: %lu", ED448_KEYLEN, len);
-			return;
-		}
-		der.resize(PREFIXLEN + ED448_KEYLEN);
-		memcpy(&der[0], ed448_prefix, PREFIXLEN);
-		memcpy(&der[PREFIXLEN], raw.const_byte_str(), ED448_KEYLEN);
+		keyLength = ED448_KEYLEN;
+		prefix = ed448_prefix;
 		break;
 	default:
 		return;
 	}
+
+	ByteString raw = a;
+	if (raw.size() != keyLength)
+		raw = DERUTIL::octet2Raw(a);
+
+	size_t len = raw.size();
+	if (len != keyLength)
+	{
+		ERROR_MSG("Invalid size. Expected: %lu, Actual: %lu", keyLength, len);
+		return;
+	}
+
+	ByteString der;
+	der.resize(PREFIXLEN + keyLength);
+	memcpy(&der[0], prefix, PREFIXLEN);
+	memcpy(&der[PREFIXLEN], raw.const_byte_str(), keyLength);
+
 	const unsigned char *p = &der[0];
 	pkey = d2i_PUBKEY(NULL, &p, (long)der.size());
 }

@@ -1472,7 +1472,10 @@ void SignVerifyTests::testEdPrivateKeyImportValidation()
 	CK_BYTE ed25519Name[] = { 0x13, 0x0c, 'e', 'd', 'w', 'a', 'r', 'd', 's', '2', '5', '5', '1', '9' };
 	CK_BYTE x25519Oid[] = { 0x06, 0x03, 0x2B, 0x65, 0x6E };
 	CK_BYTE x25519Name[] = { 0x13, 0x0a, 'c', 'u', 'r', 'v', 'e', '2', '5', '5', '1', '9' };
-	CK_BYTE value[33];
+	CK_BYTE x448Oid[] = { 0x06, 0x03, 0x2B, 0x65, 0x6F };
+	CK_BYTE x448Name[] = { 0x13, 0x08, 'c', 'u', 'r', 'v', 'e', '4', '4', '8' };
+	CK_BYTE unknownOid[] = { 0x06, 0x03, 0x2B, 0x65, 0x72 };
+	CK_BYTE value[57];
 	for (size_t i = 0; i < sizeof(value); i++) value[i] = (CK_BYTE)(0x40 + i);
 
 	struct {
@@ -1480,14 +1483,21 @@ void SignVerifyTests::testEdPrivateKeyImportValidation()
 		CK_ULONG paramsLen;
 		CK_ULONG valueLen;
 		CK_RV expected;
+		bool edwards;
 	} cases[] = {
-		{ ed25519Oid, sizeof(ed25519Oid), 32, CKR_OK },
-		{ ed25519Name, sizeof(ed25519Name), 32, CKR_OK },
-		{ x25519Oid, sizeof(x25519Oid), 32, CKR_ATTRIBUTE_VALUE_INVALID },
-		{ x25519Name, sizeof(x25519Name), 32, CKR_ATTRIBUTE_VALUE_INVALID },
-		{ ed25519Oid, sizeof(ed25519Oid), 31, CKR_ATTRIBUTE_VALUE_INVALID },
-		{ ed25519Oid, sizeof(ed25519Oid), 33, CKR_ATTRIBUTE_VALUE_INVALID },
-		{ ed25519Oid, sizeof(ed25519Oid), 0, CKR_ATTRIBUTE_VALUE_INVALID },
+		{ ed25519Oid, sizeof(ed25519Oid), 32, CKR_OK, true },
+		{ ed25519Name, sizeof(ed25519Name), 32, CKR_OK, true },
+		{ ed25519Oid, sizeof(ed25519Oid), 31, CKR_ATTRIBUTE_VALUE_INVALID, true },
+		{ ed25519Oid, sizeof(ed25519Oid), 33, CKR_ATTRIBUTE_VALUE_INVALID, true },
+		{ ed25519Oid, sizeof(ed25519Oid), 0, CKR_ATTRIBUTE_VALUE_INVALID, true },
+		{ unknownOid, sizeof(unknownOid), 32, CKR_ATTRIBUTE_VALUE_INVALID, true },
+		// Montgomery keys share CKK_EC_EDWARDS and are used for key agreement
+		{ x25519Oid, sizeof(x25519Oid), 32, CKR_OK, false },
+		{ x25519Name, sizeof(x25519Name), 32, CKR_OK, false },
+		{ x25519Name, sizeof(x25519Name), 31, CKR_ATTRIBUTE_VALUE_INVALID, false },
+		{ x448Oid, sizeof(x448Oid), 56, CKR_OK, false },
+		{ x448Name, sizeof(x448Name), 56, CKR_OK, false },
+		{ x448Name, sizeof(x448Name), 57, CKR_ATTRIBUTE_VALUE_INVALID, false },
 	};
 	for (size_t i = 0; i < sizeof(cases)/sizeof(cases[0]); i++)
 	{
@@ -1503,7 +1513,11 @@ void SignVerifyTests::testEdPrivateKeyImportValidation()
 		CK_OBJECT_HANDLE hKey = CK_INVALID_HANDLE;
 		CK_RV rv = CRYPTOKI_F_PTR(C_CreateObject(session, attribs, sizeof(attribs)/sizeof(CK_ATTRIBUTE), &hKey));
 		CPPUNIT_ASSERT_EQUAL_MESSAGE("case " + std::to_string(i), cases[i].expected, rv);
-		if (rv == CKR_OK)
+		if (rv == CKR_OK && !cases[i].edwards)
+		{
+			CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR(C_DestroyObject(session, hKey)));
+		}
+		else if (rv == CKR_OK)
 		{
 			// An imported key has to be usable
 			CK_MECHANISM mechanism = { CKM_EDDSA, NULL_PTR, 0 };
@@ -1557,20 +1571,30 @@ void SignVerifyTests::testEdPublicKeyRawEcPoint()
 	CK_BBOOL bTrue = CK_TRUE, bFalse = CK_FALSE;
 	CK_BYTE ed25519Oid[] = { 0x06, 0x03, 0x2B, 0x65, 0x70 };
 	CK_BYTE ed25519Name[] = { 0x13, 0x0c, 'e', 'd', 'w', 'a', 'r', 'd', 's', '2', '5', '5', '1', '9' };
+	CK_BYTE x25519Name[] = { 0x13, 0x0a, 'c', 'u', 'r', 'v', 'e', '2', '5', '5', '1', '9' };
+	// RFC 7748 section 6.1, Alice's public key
+	std::vector<CK_BYTE> x25519Pub = hexToBytes("8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a");
+	std::vector<CK_BYTE> x25519Der(x25519Pub);
+	x25519Der.insert(x25519Der.begin(), { 0x04, 0x20 });
+	std::vector<CK_BYTE> x25519Short(x25519Pub.begin(), x25519Pub.end() - 1);
 
 	struct {
 		CK_BYTE* params;
 		CK_ULONG paramsLen;
 		std::vector<CK_BYTE>* point;
 		bool valid;
+		bool edwards;
 	} cases[] = {
-		{ ed25519Oid, sizeof(ed25519Oid), &pub, true },
-		{ ed25519Oid, sizeof(ed25519Oid), &der, true },
-		{ ed25519Name, sizeof(ed25519Name), &pub, true },
-		{ ed25519Name, sizeof(ed25519Name), &der, true },
-		{ ed25519Oid, sizeof(ed25519Oid), &shortPoint, false },
-		{ ed25519Oid, sizeof(ed25519Oid), &longPoint, false },
-		{ ed25519Oid, sizeof(ed25519Oid), &badDer, false },
+		{ ed25519Oid, sizeof(ed25519Oid), &pub, true, true },
+		{ ed25519Oid, sizeof(ed25519Oid), &der, true, true },
+		{ ed25519Name, sizeof(ed25519Name), &pub, true, true },
+		{ ed25519Name, sizeof(ed25519Name), &der, true, true },
+		{ ed25519Oid, sizeof(ed25519Oid), &shortPoint, false, true },
+		{ ed25519Oid, sizeof(ed25519Oid), &longPoint, false, true },
+		{ ed25519Oid, sizeof(ed25519Oid), &badDer, false, true },
+		{ x25519Name, sizeof(x25519Name), &x25519Pub, true, false },
+		{ x25519Name, sizeof(x25519Name), &x25519Der, true, false },
+		{ x25519Name, sizeof(x25519Name), &x25519Short, false, false },
 	};
 	for (size_t i = 0; i < sizeof(cases)/sizeof(cases[0]); i++)
 	{
@@ -1586,6 +1610,11 @@ void SignVerifyTests::testEdPublicKeyRawEcPoint()
 		CK_RV rv = CRYPTOKI_F_PTR(C_CreateObject(session, attribs, sizeof(attribs)/sizeof(CK_ATTRIBUTE), &hKey));
 		CPPUNIT_ASSERT_EQUAL_MESSAGE("case " + std::to_string(i), CK_RV(cases[i].valid ? CKR_OK : CKR_ATTRIBUTE_VALUE_INVALID), rv);
 		if (rv != CKR_OK) continue;
+		if (!cases[i].edwards)
+		{
+			CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR(C_DestroyObject(session, hKey)));
+			continue;
+		}
 
 		CK_MECHANISM mechanism = { CKM_EDDSA, NULL_PTR, 0 };
 		CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR(C_VerifyInit(session, &mechanism, hKey)));

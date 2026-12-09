@@ -85,6 +85,8 @@ static const CK_ULONG maxEddsaContextDataLen = 255;
 }
 /*static*/ CK_ULONG EDDSAUtil::getKeyLength(const CK_BYTE* params, CK_ULONG paramsLen)
 {
+	static const CK_BYTE x25519Oid[] = { 0x2B, 0x65, 0x6E };
+	static const CK_BYTE x448Oid[] = { 0x2B, 0x65, 0x6F };
 	static const CK_BYTE ed25519Oid[] = { 0x2B, 0x65, 0x70 };
 	static const CK_BYTE ed448Oid[] = { 0x2B, 0x65, 0x71 };
 
@@ -96,6 +98,10 @@ static const CK_ULONG maxEddsaContextDataLen = 255;
 	CK_ULONG contentLen = params[1];
 	if (params[0] == 0x06) // OBJECT IDENTIFIER
 	{
+		if (contentLen == sizeof(x25519Oid) && memcmp(content, x25519Oid, contentLen) == 0)
+			return 32;
+		if (contentLen == sizeof(x448Oid) && memcmp(content, x448Oid, contentLen) == 0)
+			return 56;
 		if (contentLen == sizeof(ed25519Oid) && memcmp(content, ed25519Oid, contentLen) == 0)
 			return 32;
 		if (contentLen == sizeof(ed448Oid) && memcmp(content, ed448Oid, contentLen) == 0)
@@ -103,6 +109,10 @@ static const CK_ULONG maxEddsaContextDataLen = 255;
 	}
 	else if (params[0] == 0x13) // PrintableString
 	{
+		if (contentLen == 10 && memcmp(content, "curve25519", contentLen) == 0)
+			return 32;
+		if (contentLen == 8 && memcmp(content, "curve448", contentLen) == 0)
+			return 56;
 		if (contentLen == 12 && memcmp(content, "edwards25519", contentLen) == 0)
 			return 32;
 		if (contentLen == 10 && memcmp(content, "edwards448", contentLen) == 0)
@@ -134,11 +144,11 @@ static const CK_ULONG maxEddsaContextDataLen = 255;
 	CK_ULONG keyLength = getKeyLength((const CK_BYTE*) params->pValue, params->ulValueLen);
 	if (keyLength == 0)
 	{
-		INFO_MSG("CKA_EC_PARAMS does not name Ed25519 or Ed448");
+		INFO_MSG("CKA_EC_PARAMS does not name Ed25519, Ed448, X25519 or X448");
 		return CKR_ATTRIBUTE_VALUE_INVALID;
 	}
 
-	// CKA_VALUE of a private key holds the RFC 8032 private key bytes
+	// CKA_VALUE of a private key holds the RFC 8032 / RFC 7748 private key bytes
 	if (objClass == CKO_PRIVATE_KEY && value != NULL_PTR && (value->pValue == NULL_PTR || value->ulValueLen != keyLength))
 	{
 		INFO_MSG("CKA_VALUE is not %lu bytes", (unsigned long) keyLength);
