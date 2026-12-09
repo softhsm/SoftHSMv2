@@ -29,9 +29,9 @@
 
 // Botan 2.X only supports X25519
 #ifdef WITH_BOTAN
-	#define Montgomery_HAVE_X448	0
+	#define MONTGOMERY_HAVE_X448	0
 #else
-	#define Montgomery_HAVE_X448	1
+	#define MONTGOMERY_HAVE_X448	1
 #endif
 
 CPPUNIT_TEST_SUITE_REGISTRATION(MontgomeryTests);
@@ -47,7 +47,7 @@ namespace
 
 	const std::vector<Curve> curves = {
 		{ ByteString("130a63757276653235353139"), ByteString("06032b656e"), 32 },
-#if Montgomery_HAVE_X448
+#if MONTGOMERY_HAVE_X448
 		{ ByteString("13086375727665343438"), ByteString("06032b656f"), 56 },
 #endif
 	};
@@ -159,7 +159,7 @@ void MontgomeryTests::testCurveChecks()
 
 	// Key sizes
 	CPPUNIT_ASSERT(montgomery->getMinKeySize() == 255);
-#if Montgomery_HAVE_X448
+#if MONTGOMERY_HAVE_X448
 	CPPUNIT_ASSERT(montgomery->getMaxKeySize() == 448);
 #else
 	CPPUNIT_ASSERT(montgomery->getMaxKeySize() == 255);
@@ -398,7 +398,7 @@ void MontgomeryTests::testDeriveRFC7748Section52()
 		"4b66e9d4d1b4673c5ad22691957d6af5c11b6421e0ea01d42ca4169e7918ba0d",
 		"e5210f12786811d3f4b7959d0538ae2c31dbe7106fc03c3efc4cd549c715a493",
 		"95cbde9476e8907d7aade45cb4b873f88b595a68799fa152e6f8f7647aac7957");
-#if Montgomery_HAVE_X448
+#if MONTGOMERY_HAVE_X448
 	checkKnownVector(ecX448,
 		"3d262fddf9ec8e88495266fea19a34d28882acef045104d0d1aae121700a779c984c24f8cdd78fbff44943eba368f54b29259a4f1c600ad3",
 		"06fce640fa3487bfda5f6cf2d5263f8aad88334cbd07437f020f08f9814dc031ddbdc38c19c6da2583fa5429db94ada18aa7a7fb4ef8a086",
@@ -427,7 +427,7 @@ void MontgomeryTests::testDeriveRFC7748Iterated()
 		{ ecX25519, baseX25519,
 		  "422c8e7a6227d7bca1350b3e2bb7279f7897b87bb6854b783c60e80311ae3079",
 		  "684cf59ba83309552800ef566f2f4d3c1c3887c49360e3875f2eb94d99532c51" },
-#if Montgomery_HAVE_X448
+#if MONTGOMERY_HAVE_X448
 		{ ecX448, baseX448,
 		  "3f482c8a9f19b01e6c46ee9711d9dc14fd4bf67af30765c2ae2b846a4d23a8cd0db897086239492caf350b51f833868b9bc2b3bca9cf4113",
 		  "aa3b4749d55b9daf1e5b00288826c467274ce3ebbdd5c17b975e09d4af6c67cf10d087202db88286e2b79fceea3ec353ef54faa26e219f38" },
@@ -467,7 +467,7 @@ void MontgomeryTests::testPublicValueFromPrivate()
 		{ ecX25519, baseX25519,
 		  "5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb",
 		  "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f" },
-#if Montgomery_HAVE_X448
+#if MONTGOMERY_HAVE_X448
 		{ ecX448, baseX448, alice448,
 		  "9b08f7cc31b7e3e67d22d5aea121074a273bd2b83de09c63faa73d2c22c5d9bbc836647241d953d40c5b12da88120d53177f80e532c41fa0" },
 		{ ecX448, baseX448,
@@ -507,25 +507,36 @@ void MontgomeryTests::testNonCanonicalUCoordinate()
 }
 
 // RFC 7748, section 6.1: a peer of small order makes the shared secret all
-// zeros, implementations MAY refuse to return it. OpenSSL refuses; Botan hands
-// the zero secret out, so there is nothing to check for it.
+// zeros, such a secret is refused. u = 0 and u = 1 are of order 4 and 1,
+// p - 1 and p reduce to -1 and 0.
 void MontgomeryTests::testLowOrderPoints()
 {
-#ifndef WITH_BOTAN
-	// u = 0 and u = 1 are of order 4 and 1, p - 1 and p reduce to -1 and 0
-	const char* points[] = {
-		"0000000000000000000000000000000000000000000000000000000000000000",
-		"0100000000000000000000000000000000000000000000000000000000000000",
-		"ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
-		"edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+	struct Case
+	{
+		const char* ec;
+		const char* priv;
+		const char* point;
+	};
+	const Case cases[] = {
+		{ ecX25519, alice25519, "0000000000000000000000000000000000000000000000000000000000000000" },
+		{ ecX25519, alice25519, "0100000000000000000000000000000000000000000000000000000000000000" },
+		{ ecX25519, alice25519, "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f" },
+		{ ecX25519, alice25519, "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f" },
+#if MONTGOMERY_HAVE_X448
+		{ ecX448, alice448, "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000" },
+		{ ecX448, alice448, "0100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000" },
+		{ ecX448, alice448, "fefffffffffffffffffffffffffffffffffffffffffffffffffffffffeffffffffffffffffffffffffffffffffffffffffffffffffffffff" },
+		{ ecX448, alice448, "fffffffffffffffffffffffffffffffffffffffffffffffffffffffffeffffffffffffffffffffffffffffffffffffffffffffffffffffff" },
+#endif
 	};
 
-	for (const char* point : points)
+	for (const Case& c : cases)
 	{
 		ByteString secret;
-		CPPUNIT_ASSERT(!deriveSecret(ecX25519, ByteString(alice25519), ByteString(point), secret));
+		CPPUNIT_ASSERT(!deriveSecret(c.ec, ByteString(c.priv), ByteString(c.point), secret));
+		// Nothing is handed out
+		CPPUNIT_ASSERT(secret.size() == 0);
 	}
-#endif
 }
 
 // RFC 8410, section 7 and RFC 7748, section 6: PrivateKeyInfo of X25519 and
@@ -543,7 +554,7 @@ void MontgomeryTests::testPKCS8Vectors()
 	};
 	const Vector vectors[] = {
 		{ ecX25519, "302e020100300506032b656e04220420", alice25519 },
-#if Montgomery_HAVE_X448
+#if MONTGOMERY_HAVE_X448
 		{ ecX448, "3046020100300506032b656f043a0438", alice448 },
 #endif
 	};
@@ -615,7 +626,7 @@ void MontgomeryTests::testDeriveKnownVectorX25519()
 // RFC 7748, section 6.2
 void MontgomeryTests::testDeriveKnownVectorX448()
 {
-#if Montgomery_HAVE_X448
+#if MONTGOMERY_HAVE_X448
 	const char* ec = "13086375727665343438";
 	const char* alicePriv = "9a8f4925d1519f5775cf46b04b5800d4ee9ee8bae8bc5565d498c28dd9c9baf574a9419744897391006382a6f127ab1d9ac2d8c0a598726b";
 	const char* alicePub = "9b08f7cc31b7e3e67d22d5aea121074a273bd2b83de09c63faa73d2c22c5d9bbc836647241d953d40c5b12da88120d53177f80e532c41fa0";

@@ -1513,16 +1513,27 @@ void DeriveTests::testMontgomeryDeriveRFC7748(const char* alg)
 			CPPUNIT_ASSERT(deriveSecret(hSession, hAlice, fromHex(nonCanonical[i])) == v.alicePub);
 	}
 
-#ifndef WITH_BOTAN
-	// Section 6.1: peers of small order, u = 0 and u = 1, give an all zero secret that OpenSSL
-	// refuses. Botan hands the zero secret out, so there is nothing to check for it.
-	std::vector<CK_BYTE> zero(v.base.size(), 0);
-	std::vector<CK_BYTE> one(v.base.size(), 0);
-	one[0] = 1;
-	std::vector<CK_BYTE> secret;
-	CPPUNIT_ASSERT(tryDeriveSecret(hSession, hAlice, zero, secret) != CKR_OK);
-	CPPUNIT_ASSERT(tryDeriveSecret(hSession, hAlice, one, secret) != CKR_OK);
-#endif
+	// Section 6.1: peers of small order give an all zero secret, which is refused: u = 0, u = 1,
+	// and p - 1 and p, which reduce to -1 and 0
+	std::vector<std::vector<CK_BYTE> > small;
+	small.push_back(std::vector<CK_BYTE>(v.base.size(), 0));
+	small.push_back(std::vector<CK_BYTE>(v.base.size(), 0));
+	small[1][0] = 1;
+	if (x25519)
+	{
+		small.push_back(fromHex("ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f"));
+		small.push_back(fromHex("edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f"));
+	}
+	else
+	{
+		small.push_back(fromHex("fefffffffffffffffffffffffffffffffffffffffffffffffffffffffeffffffffffffffffffffffffffffffffffffffffffffffffffffff"));
+		small.push_back(fromHex("fffffffffffffffffffffffffffffffffffffffffffffffffffffffffeffffffffffffffffffffffffffffffffffffffffffffffffffffff"));
+	}
+	for (size_t i = 0; i < small.size(); i++)
+	{
+		std::vector<CK_BYTE> secret;
+		CPPUNIT_ASSERT(tryDeriveSecret(hSession, hAlice, small[i], secret) != CKR_OK);
+	}
 }
 
 // Known answer wrapping of the private key of RFC 7748 Alice, in PKCS#8, and unwrapping of the blobs

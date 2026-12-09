@@ -224,6 +224,20 @@ bool BotanMontgomery::deriveKey(SymmetricKey **ppSymmetricKey, PublicKey* public
 	secret.wipe(size);
 	memcpy(&secret[0] + size - keySize, sk.begin(), keySize);
 
+	// A peer of small order gives an all zero secret (RFC 7748, section 6.1),
+	// refuse it. The whole secret is looked at, no early exit.
+	unsigned char nonZero = 0;
+	for (size_t i = 0; i < size; i++)
+	{
+		nonZero |= secret[i];
+	}
+	if (nonZero == 0)
+	{
+		ERROR_MSG("Botan Montgomery key agreement gave an all zero secret");
+
+		return false;
+	}
+
 	*ppSymmetricKey = new SymmetricKey(secret.size() * 8);
 	if (!(*ppSymmetricKey)->setKeyBits(secret))
 	{
