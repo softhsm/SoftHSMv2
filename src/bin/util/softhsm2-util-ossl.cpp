@@ -39,6 +39,7 @@
 #include "softhsm2-util.h"
 #include "softhsm2-util-ossl.h"
 #include "OSSLComp.h"
+#include "softhsm2-util-aes.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -73,8 +74,7 @@ int crypto_import_aes_key
 	size_t objIDLen
 )
 {
-	const size_t cMaxAesKeySize = 1024;
-	char aesKeyValue[cMaxAesKeySize];
+	unsigned char aesKeyValue[SOFTHSM_UTIL_MAX_AES_KEY_FILE_SIZE];
 	size_t aesKeyLength = 0;
 	FILE* fp = fopen(filePath, "rb");
 	if (fp == NULL)
@@ -82,14 +82,12 @@ int crypto_import_aes_key
 		fprintf(stderr, "ERROR: Could not open the secret key file.\n");
 		return 1;
 	}
-	aesKeyLength = fread(aesKeyValue, 1, cMaxAesKeySize, fp);
-	if (aesKeyLength == 0)
+	bool readOk = crypto_read_aes_key_stream(fp, aesKeyValue, sizeof(aesKeyValue), &aesKeyLength);
+	fclose(fp);
+	if (!readOk)
 	{
-		fprintf(stderr, "ERROR: Could not read the secret key file.\n");
-		fclose(fp);
 		return 1;
 	}
-	fclose(fp);
 
 	CK_BBOOL ckTrue = CK_TRUE;
 	CK_OBJECT_CLASS keyClass = CKO_SECRET_KEY;
@@ -103,7 +101,7 @@ int crypto_import_aes_key
 		{ CKA_ENCRYPT,          &ckTrue,      sizeof(ckTrue) },
 		{ CKA_DECRYPT,          &ckTrue,      sizeof(ckTrue) },
 		{ CKA_SENSITIVE,        &ckTrue,      sizeof(ckTrue) },
-        	{ CKA_VALUE,		&aesKeyValue, aesKeyLength }
+        	{ CKA_VALUE,		aesKeyValue, aesKeyLength }
 	};
 
 	CK_OBJECT_HANDLE hKey;
