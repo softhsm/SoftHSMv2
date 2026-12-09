@@ -55,6 +55,7 @@ class SignVerifyTests : public TestsBase
 	CPPUNIT_TEST_PARAMETERIZED(testEdSignVerifyMismatchedParams, {"Ed25519", "Ed448"});
 	CPPUNIT_TEST(testEdSignVerifyInvalidParams);
 	CPPUNIT_TEST(testEdPrivateKeyImportValidation);
+	CPPUNIT_TEST(testEdPublicKeyRawEcPoint);
 #endif
 	CPPUNIT_TEST(testMacSignVerify);
 #ifdef WITH_ML_DSA
@@ -88,6 +89,7 @@ public:
 	void testEdSignVerifyMismatchedParams(const char* curve);
 	void testEdSignVerifyInvalidParams();
 	void testEdPrivateKeyImportValidation();
+	void testEdPublicKeyRawEcPoint();
 #endif
 	void testMacSignVerify();
 #ifdef WITH_ML_DSA

@@ -12,6 +12,7 @@
 #include "config.h"
 #ifdef WITH_EDDSA
 #include "EDDSAUtil.h"
+#include "DerUtil.h"
 #include "log.h"
 #include <string.h>
 #ifdef WITH_OPENSSL
@@ -111,14 +112,17 @@ static const CK_ULONG maxEddsaContextDataLen = 255;
 	return 0;
 }
 
-/*static*/ CK_RV EDDSAUtil::checkKeyTemplate(CK_OBJECT_CLASS objClass, CK_ATTRIBUTE_PTR pTemplate, CK_ULONG ulCount)
+/*static*/ CK_RV EDDSAUtil::checkKeyTemplate(CK_OBJECT_CLASS objClass, CK_ATTRIBUTE_PTR pTemplate, CK_ULONG ulCount, ByteString& ecPoint)
 {
 	const CK_ATTRIBUTE* params = NULL_PTR;
 	const CK_ATTRIBUTE* value = NULL_PTR;
+	CK_ATTRIBUTE* point = NULL_PTR;
 	for (CK_ULONG i = 0; i < ulCount; ++i)
 	{
 		if (pTemplate[i].type == CKA_EC_PARAMS)
 			params = &pTemplate[i];
+		else if (pTemplate[i].type == CKA_EC_POINT)
+			point = &pTemplate[i];
 		else if (pTemplate[i].type == CKA_VALUE)
 			value = &pTemplate[i];
 	}
@@ -139,6 +143,28 @@ static const CK_ULONG maxEddsaContextDataLen = 255;
 	{
 		INFO_MSG("CKA_VALUE is not %lu bytes", (unsigned long) keyLength);
 		return CKR_ATTRIBUTE_VALUE_INVALID;
+	}
+
+	if (objClass == CKO_PUBLIC_KEY && point != NULL_PTR)
+	{
+		const CK_BYTE* bytes = (const CK_BYTE*) point->pValue;
+		if (bytes == NULL_PTR)
+		{
+			INFO_MSG("CKA_EC_POINT is missing");
+			return CKR_ATTRIBUTE_VALUE_INVALID;
+		}
+		if (point->ulValueLen == keyLength)
+		{
+			// Raw point of PKCS#11 v3.1+
+			ecPoint = DERUTIL::raw2Octet(ByteString(bytes, keyLength));
+			point->pValue = (CK_VOID_PTR) ecPoint.const_byte_str();
+			point->ulValueLen = ecPoint.size();
+		}
+		else if (point->ulValueLen != keyLength + 2 || bytes[0] != 0x04 || bytes[1] != keyLength)
+		{
+			INFO_MSG("CKA_EC_POINT is neither %lu raw bytes nor a DER octet string of them", (unsigned long) keyLength);
+			return CKR_ATTRIBUTE_VALUE_INVALID;
+		}
 	}
 
 	return CKR_OK;

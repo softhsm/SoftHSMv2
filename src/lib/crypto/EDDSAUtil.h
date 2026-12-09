@@ -16,6 +16,7 @@
 #ifdef WITH_EDDSA
 #include "EDDSAMechanismParam.h"
 #include "MechanismParam.h"
+#include "ByteString.h"
 #include "cryptoki.h"
 
 class EDDSAUtil
@@ -30,8 +31,10 @@ public:
 	// (an OID or a curveName PrintableString), or 0 when it does not name Ed25519 or Ed448
 	static CK_ULONG getKeyLength(const CK_BYTE* params, CK_ULONG paramsLen);
 
-	// Validate the attributes of a CKK_EC_EDWARDS key given to C_CreateObject
-	static CK_RV checkKeyTemplate(CK_OBJECT_CLASS objClass, CK_ATTRIBUTE_PTR pTemplate, CK_ULONG ulCount);
+	// Validate the attributes of a CKK_EC_EDWARDS key given to C_CreateObject. The public key
+	// point is stored as a DER octet string: a raw CKA_EC_POINT (PKCS#11 v3.1+) is wrapped
+	// into ecPoint and its attribute in pTemplate is made to point to it.
+	static CK_RV checkKeyTemplate(CK_OBJECT_CLASS objClass, CK_ATTRIBUTE_PTR pTemplate, CK_ULONG ulCount, ByteString& ecPoint);
 };
 
 #endif // !WITH_EDDSA

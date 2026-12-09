@@ -1517,6 +1517,84 @@ void SignVerifyTests::testEdPrivateKeyImportValidation()
 	}
 	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR(C_CloseSession(session)));
 }
+
+static std::vector<CK_BYTE> hexToBytes(const char* hex)
+{
+	std::vector<CK_BYTE> out;
+	for (size_t i = 0; hex[i] != '\0' && hex[i+1] != '\0'; i += 2)
+	{
+		char byte[3] = { hex[i], hex[i+1], '\0' };
+		out.push_back((CK_BYTE)strtoul(byte, NULL, 16));
+	}
+	return out;
+}
+
+// Issue #909: the raw CKA_EC_POINT of PKCS#11 v3.1+ is accepted next to the DER octet string of v3.0
+void SignVerifyTests::testEdPublicKeyRawEcPoint()
+{
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR(C_Finalize(NULL_PTR)));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR(C_Initialize(NULL_PTR)));
+	CK_SESSION_HANDLE session;
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR(C_OpenSession(m_initializedTokenSlotID,
+		CKF_SERIAL_SESSION | CKF_RW_SESSION, NULL_PTR, NULL_PTR, &session)));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR(C_Login(session, CKU_USER, m_userPin1, m_userPin1Length)));
+
+	// RFC 8032 section 7.1, TEST 3
+	std::vector<CK_BYTE> pub = hexToBytes("fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025");
+	std::vector<CK_BYTE> msg = hexToBytes("af82");
+	std::vector<CK_BYTE> sig = hexToBytes("6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac"
+		"18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a");
+	std::vector<CK_BYTE> der(pub);
+	der.insert(der.begin(), { 0x04, 0x20 });
+	std::vector<CK_BYTE> shortPoint(pub.begin(), pub.end() - 1);
+	std::vector<CK_BYTE> longPoint(pub);
+	longPoint.push_back(0);
+	std::vector<CK_BYTE> badDer(der);
+	badDer[1] = 0x1f;
+
+	CK_OBJECT_CLASS cls = CKO_PUBLIC_KEY;
+	CK_KEY_TYPE keyType = CKK_EC_EDWARDS;
+	CK_BBOOL bTrue = CK_TRUE, bFalse = CK_FALSE;
+	CK_BYTE ed25519Oid[] = { 0x06, 0x03, 0x2B, 0x65, 0x70 };
+	CK_BYTE ed25519Name[] = { 0x13, 0x0c, 'e', 'd', 'w', 'a', 'r', 'd', 's', '2', '5', '5', '1', '9' };
+
+	struct {
+		CK_BYTE* params;
+		CK_ULONG paramsLen;
+		std::vector<CK_BYTE>* point;
+		bool valid;
+	} cases[] = {
+		{ ed25519Oid, sizeof(ed25519Oid), &pub, true },
+		{ ed25519Oid, sizeof(ed25519Oid), &der, true },
+		{ ed25519Name, sizeof(ed25519Name), &pub, true },
+		{ ed25519Name, sizeof(ed25519Name), &der, true },
+		{ ed25519Oid, sizeof(ed25519Oid), &shortPoint, false },
+		{ ed25519Oid, sizeof(ed25519Oid), &longPoint, false },
+		{ ed25519Oid, sizeof(ed25519Oid), &badDer, false },
+	};
+	for (size_t i = 0; i < sizeof(cases)/sizeof(cases[0]); i++)
+	{
+		CK_ATTRIBUTE attribs[] = {
+			{ CKA_CLASS, &cls, sizeof(cls) },
+			{ CKA_KEY_TYPE, &keyType, sizeof(keyType) },
+			{ CKA_TOKEN, &bFalse, sizeof(bFalse) },
+			{ CKA_VERIFY, &bTrue, sizeof(bTrue) },
+			{ CKA_EC_PARAMS, cases[i].params, cases[i].paramsLen },
+			{ CKA_EC_POINT, cases[i].point->data(), cases[i].point->size() }
+		};
+		CK_OBJECT_HANDLE hKey = CK_INVALID_HANDLE;
+		CK_RV rv = CRYPTOKI_F_PTR(C_CreateObject(session, attribs, sizeof(attribs)/sizeof(CK_ATTRIBUTE), &hKey));
+		CPPUNIT_ASSERT_EQUAL_MESSAGE("case " + std::to_string(i), CK_RV(cases[i].valid ? CKR_OK : CKR_ATTRIBUTE_VALUE_INVALID), rv);
+		if (rv != CKR_OK) continue;
+
+		CK_MECHANISM mechanism = { CKM_EDDSA, NULL_PTR, 0 };
+		CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR(C_VerifyInit(session, &mechanism, hKey)));
+		CPPUNIT_ASSERT_EQUAL_MESSAGE("case " + std::to_string(i), CK_RV(CKR_OK),
+			CRYPTOKI_F_PTR(C_Verify(session, msg.data(), msg.size(), sig.data(), sig.size())));
+		CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR(C_DestroyObject(session, hKey)));
+	}
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR(C_CloseSession(session)));
+}
 #endif
 
 #ifdef WITH_ML_DSA
