@@ -146,10 +146,10 @@ CK_RV DeriveTests::generateEcKeyPair(const char* curve, CK_SESSION_HANDLE hSessi
 #endif
 
 #ifdef WITH_EDDSA
-CK_RV DeriveTests::generateEdKeyPair(const char* alg, CK_SESSION_HANDLE hSession, CK_BBOOL bTokenPuk, CK_BBOOL bPrivatePuk, CK_BBOOL bTokenPrk, CK_BBOOL bPrivatePrk, CK_OBJECT_HANDLE &hPuk, CK_OBJECT_HANDLE &hPrk)
+CK_RV DeriveTests::generateMontgomeryKeyPair(const char* alg, CK_SESSION_HANDLE hSession, CK_BBOOL bTokenPuk, CK_BBOOL bPrivatePuk, CK_BBOOL bTokenPrk, CK_BBOOL bPrivatePrk, CK_OBJECT_HANDLE &hPuk, CK_OBJECT_HANDLE &hPrk)
 {
-	CK_MECHANISM mechanism = { CKM_EC_EDWARDS_KEY_PAIR_GEN, NULL_PTR, 0 };
-	CK_KEY_TYPE keyType = CKK_EC_EDWARDS;
+	CK_MECHANISM mechanism = { CKM_EC_MONTGOMERY_KEY_PAIR_GEN, NULL_PTR, 0 };
+	CK_KEY_TYPE keyType = CKK_EC_MONTGOMERY;
 	CK_BYTE curveNameX25519[] = { 0x13, 0x0a, 0x63, 0x75, 0x72, 0x76,
 				      0x65, 0x32, 0x35, 0x35, 0x31, 0x39 };
 	CK_BYTE curveNameX448[] = { 0x13, 0x08, 0x63, 0x75, 0x72,
@@ -191,6 +191,98 @@ CK_RV DeriveTests::generateEdKeyPair(const char* alg, CK_SESSION_HANDLE hSession
 			pukAttribs, sizeof(pukAttribs)/sizeof(CK_ATTRIBUTE),
 			prkAttribs, sizeof(prkAttribs)/sizeof(CK_ATTRIBUTE),
 			&hPuk, &hPrk) );
+}
+
+// Generate a key pair with an arbitrary mechanism, template key type and CKA_EC_PARAMS.
+// The private key template is left at its defaults.
+CK_RV DeriveTests::generateMontgomeryKeyPairWith(CK_MECHANISM_TYPE mechType, CK_KEY_TYPE keyType, const std::vector<CK_BYTE>& ecParams, CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE &hPuk, CK_OBJECT_HANDLE &hPrk)
+{
+	CK_MECHANISM mechanism = { mechType, NULL_PTR, 0 };
+	CK_BBOOL bFalse = CK_FALSE;
+	CK_ATTRIBUTE pukAttribs[] = {
+		{ CKA_EC_PARAMS, (CK_VOID_PTR)&ecParams[0], ecParams.size() },
+		{ CKA_KEY_TYPE, &keyType, sizeof(keyType) },
+		{ CKA_TOKEN, &bFalse, sizeof(bFalse) }
+	};
+	CK_ATTRIBUTE prkAttribs[] = {
+		{ CKA_KEY_TYPE, &keyType, sizeof(keyType) },
+		{ CKA_TOKEN, &bFalse, sizeof(bFalse) }
+	};
+
+	hPuk = CK_INVALID_HANDLE;
+	hPrk = CK_INVALID_HANDLE;
+	return CRYPTOKI_F_PTR( C_GenerateKeyPair(hSession, &mechanism,
+			pukAttribs, sizeof(pukAttribs)/sizeof(CK_ATTRIBUTE),
+			prkAttribs, sizeof(prkAttribs)/sizeof(CK_ATTRIBUTE),
+			&hPuk, &hPrk) );
+}
+
+// (Re)initialise the library and return a logged in read-write session
+CK_SESSION_HANDLE DeriveTests::openMontgomerySession()
+{
+	CK_SESSION_HANDLE hSession;
+
+	// Just make sure that we finalize any previous tests
+	CRYPTOKI_F_PTR( C_Finalize(NULL_PTR) );
+
+	CK_RV rv = CRYPTOKI_F_PTR( C_Initialize(NULL_PTR) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	rv = CRYPTOKI_F_PTR( C_OpenSession(m_initializedTokenSlotID, CKF_SERIAL_SESSION | CKF_RW_SESSION, NULL_PTR, NULL_PTR, &hSession) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	rv = CRYPTOKI_F_PTR( C_Login(hSession,CKU_USER,m_userPin1,m_userPin1Length) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	return hSession;
+}
+
+// DER encoded OID of a curve: X25519, X448, Ed25519, Ed448
+std::vector<CK_BYTE> DeriveTests::montgomeryOid(const char* alg)
+{
+	std::vector<CK_BYTE> oid = { 0x06, 0x03, 0x2b, 0x65, 0x00 };
+	if (strcmp(alg, "X25519") == 0) oid[4] = 0x6e;
+	else if (strcmp(alg, "X448") == 0) oid[4] = 0x6f;
+	else if (strcmp(alg, "Ed25519") == 0) oid[4] = 0x70;
+	else if (strcmp(alg, "Ed448") == 0) oid[4] = 0x71;
+	else CPPUNIT_FAIL("unknown curve");
+	return oid;
+}
+
+std::vector<CK_BYTE> DeriveTests::getAttr(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hObject, CK_ATTRIBUTE_TYPE type)
+{
+	CK_ATTRIBUTE attr = { type, NULL_PTR, 0 };
+	CK_RV rv = CRYPTOKI_F_PTR( C_GetAttributeValue(hSession, hObject, &attr, 1) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	std::vector<CK_BYTE> value(attr.ulValueLen);
+	if (attr.ulValueLen == 0) return value;
+	attr.pValue = &value[0];
+	rv = CRYPTOKI_F_PTR( C_GetAttributeValue(hSession, hObject, &attr, 1) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	value.resize(attr.ulValueLen);
+	return value;
+}
+
+// ECDH with CKD_NULL, returns the shared secret. The peer point is passed as is.
+std::vector<CK_BYTE> DeriveTests::deriveSecret(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hPrivateKey, const std::vector<CK_BYTE>& peerPoint)
+{
+	CK_ECDH1_DERIVE_PARAMS parms = { CKD_NULL, 0, NULL_PTR, (CK_ULONG)peerPoint.size(), (CK_BYTE_PTR)&peerPoint[0] };
+	CK_MECHANISM mechanism = { CKM_ECDH1_DERIVE, &parms, sizeof(parms) };
+	CK_OBJECT_CLASS keyClass = CKO_SECRET_KEY;
+	CK_KEY_TYPE keyType = CKK_GENERIC_SECRET;
+	CK_BBOOL bFalse = CK_FALSE;
+	CK_BBOOL bTrue = CK_TRUE;
+	CK_ATTRIBUTE keyAttribs[] = {
+		{ CKA_CLASS, &keyClass, sizeof(keyClass) },
+		{ CKA_KEY_TYPE, &keyType, sizeof(keyType) },
+		{ CKA_PRIVATE, &bFalse, sizeof(bFalse) },
+		{ CKA_SENSITIVE, &bFalse, sizeof(bFalse) },
+		{ CKA_EXTRACTABLE, &bTrue, sizeof(bTrue) }
+	};
+
+	CK_OBJECT_HANDLE hKey = CK_INVALID_HANDLE;
+	CK_RV rv = CRYPTOKI_F_PTR( C_DeriveKey(hSession, &mechanism, hPrivateKey,
+			keyAttribs, sizeof(keyAttribs)/sizeof(CK_ATTRIBUTE), &hKey) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	return getAttr(hSession, hKey, CKA_VALUE);
 }
 #endif
 
@@ -569,7 +661,7 @@ void DeriveTests::testEcdsaDerive()
 #endif
 
 #ifdef WITH_EDDSA
-void DeriveTests::testEddsaDerive(const char* alg)
+void DeriveTests::testMontgomeryDerive(const char* alg)
 {
 #ifndef WITH_ED448
 	if (strcmp(alg, "X448") == 0)
@@ -609,9 +701,9 @@ void DeriveTests::testEddsaDerive(const char* alg)
 	CK_OBJECT_HANDLE hPuk2 = CK_INVALID_HANDLE;
 	CK_OBJECT_HANDLE hPrk2 = CK_INVALID_HANDLE;
 
-	rv = generateEdKeyPair(alg,hSessionRW,IN_SESSION,IS_PUBLIC,IN_SESSION,IS_PUBLIC,hPuk1,hPrk1);
+	rv = generateMontgomeryKeyPair(alg,hSessionRW,IN_SESSION,IS_PUBLIC,IN_SESSION,IS_PUBLIC,hPuk1,hPrk1);
 	CPPUNIT_ASSERT(rv == CKR_OK);
-	rv = generateEdKeyPair(alg,hSessionRW,IN_SESSION,IS_PUBLIC,IN_SESSION,IS_PUBLIC,hPuk2,hPrk2);
+	rv = generateMontgomeryKeyPair(alg,hSessionRW,IN_SESSION,IS_PUBLIC,IN_SESSION,IS_PUBLIC,hPuk2,hPrk2);
 	CPPUNIT_ASSERT(rv == CKR_OK);
 	CK_OBJECT_HANDLE hKey1 = CK_INVALID_HANDLE;
 	ecdhDerive(hSessionRW,hPuk1,hPrk2,hKey1,true);
@@ -620,31 +712,467 @@ void DeriveTests::testEddsaDerive(const char* alg)
 	CPPUNIT_ASSERT(compareSecret(hSessionRW,hKey1,hKey2));
 
 	// Private Session Keys
-	rv = generateEdKeyPair(alg,hSessionRW,IN_SESSION,IS_PRIVATE,IN_SESSION,IS_PRIVATE,hPuk1,hPrk1);
+	rv = generateMontgomeryKeyPair(alg,hSessionRW,IN_SESSION,IS_PRIVATE,IN_SESSION,IS_PRIVATE,hPuk1,hPrk1);
 	CPPUNIT_ASSERT(rv == CKR_OK);
-	rv = generateEdKeyPair(alg,hSessionRW,IN_SESSION,IS_PRIVATE,IN_SESSION,IS_PRIVATE,hPuk2,hPrk2);
+	rv = generateMontgomeryKeyPair(alg,hSessionRW,IN_SESSION,IS_PRIVATE,IN_SESSION,IS_PRIVATE,hPuk2,hPrk2);
 	CPPUNIT_ASSERT(rv == CKR_OK);
 	ecdhDerive(hSessionRW,hPuk1,hPrk2,hKey1,true);
 	ecdhDerive(hSessionRW,hPuk2,hPrk1,hKey2,false);
 	CPPUNIT_ASSERT(compareSecret(hSessionRW,hKey1,hKey2));
 
 	// Public Token Keys
-	rv = generateEdKeyPair(alg,hSessionRW,ON_TOKEN,IS_PUBLIC,ON_TOKEN,IS_PUBLIC,hPuk1,hPrk1);
+	rv = generateMontgomeryKeyPair(alg,hSessionRW,ON_TOKEN,IS_PUBLIC,ON_TOKEN,IS_PUBLIC,hPuk1,hPrk1);
 	CPPUNIT_ASSERT(rv == CKR_OK);
-	rv = generateEdKeyPair(alg,hSessionRW,ON_TOKEN,IS_PUBLIC,ON_TOKEN,IS_PUBLIC,hPuk2,hPrk2);
+	rv = generateMontgomeryKeyPair(alg,hSessionRW,ON_TOKEN,IS_PUBLIC,ON_TOKEN,IS_PUBLIC,hPuk2,hPrk2);
 	CPPUNIT_ASSERT(rv == CKR_OK);
 	ecdhDerive(hSessionRW,hPuk1,hPrk2,hKey1,true);
 	ecdhDerive(hSessionRW,hPuk2,hPrk1,hKey2,false);
 	CPPUNIT_ASSERT(compareSecret(hSessionRW,hKey1,hKey2));
 
 	// Private Token Keys
-	rv = generateEdKeyPair(alg,hSessionRW,ON_TOKEN,IS_PRIVATE,ON_TOKEN,IS_PRIVATE,hPuk1,hPrk1);
+	rv = generateMontgomeryKeyPair(alg,hSessionRW,ON_TOKEN,IS_PRIVATE,ON_TOKEN,IS_PRIVATE,hPuk1,hPrk1);
 	CPPUNIT_ASSERT(rv == CKR_OK);
-	rv = generateEdKeyPair(alg,hSessionRW,ON_TOKEN,IS_PRIVATE,ON_TOKEN,IS_PRIVATE,hPuk2,hPrk2);
+	rv = generateMontgomeryKeyPair(alg,hSessionRW,ON_TOKEN,IS_PRIVATE,ON_TOKEN,IS_PRIVATE,hPuk2,hPrk2);
 	CPPUNIT_ASSERT(rv == CKR_OK);
 	ecdhDerive(hSessionRW,hPuk1,hPrk2,hKey1,true);
 	ecdhDerive(hSessionRW,hPuk2,hPrk1,hKey2,false);
 	CPPUNIT_ASSERT(compareSecret(hSessionRW,hKey1,hKey2));
+}
+
+// Raw public value of a CKA_EC_POINT that is either raw or a DER encoded OCTET STRING
+static std::vector<CK_BYTE> rawPoint(const std::vector<CK_BYTE>& point, size_t rawLen)
+{
+	if (point.size() == rawLen) return point;
+	CPPUNIT_ASSERT(point.size() > 2 && point[0] == 0x04 && point[1] == rawLen && point.size() == rawLen + 2);
+	return std::vector<CK_BYTE>(point.begin() + 2, point.end());
+}
+
+static std::vector<CK_BYTE> fromHex(const char* hex)
+{
+	std::vector<CK_BYTE> out;
+	for (size_t i = 0; hex[i] != 0 && hex[i + 1] != 0; i += 2)
+	{
+		unsigned int b;
+		sscanf(hex + i, "%2x", &b);
+		out.push_back((CK_BYTE)b);
+	}
+	return out;
+}
+
+static size_t montgomeryPointLen(const char* alg)
+{
+	return strcmp(alg, "X448") == 0 ? 56 : 32;
+}
+
+static bool getBoolAttr(const std::vector<CK_BYTE>& v)
+{
+	CPPUNIT_ASSERT(v.size() == sizeof(CK_BBOOL));
+	return v[0] != CK_FALSE;
+}
+
+static CK_ULONG getUlongAttr(const std::vector<CK_BYTE>& v)
+{
+	CPPUNIT_ASSERT(v.size() == sizeof(CK_ULONG));
+	CK_ULONG u;
+	memcpy(&u, &v[0], sizeof(u));
+	return u;
+}
+
+void DeriveTests::testMontgomeryKeyGen(const char* alg)
+{
+#ifdef WITH_BOTAN
+	if (strcmp(alg, "X448") == 0)
+		return;
+#endif
+	CK_SESSION_HANDLE hSession = openMontgomerySession();
+	CK_OBJECT_HANDLE hPuk, hPrk;
+	const size_t pointLen = montgomeryPointLen(alg);
+
+	// Explicit template
+	CK_RV rv = generateMontgomeryKeyPair(alg, hSession, IN_SESSION, IS_PUBLIC, IN_SESSION, IS_PRIVATE, hPuk, hPrk);
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	CPPUNIT_ASSERT(getUlongAttr(getAttr(hSession, hPrk, CKA_KEY_TYPE)) == CKK_EC_MONTGOMERY);
+	CPPUNIT_ASSERT(getUlongAttr(getAttr(hSession, hPuk, CKA_KEY_TYPE)) == CKK_EC_MONTGOMERY);
+	CPPUNIT_ASSERT(getUlongAttr(getAttr(hSession, hPrk, CKA_CLASS)) == CKO_PRIVATE_KEY);
+	CPPUNIT_ASSERT(getUlongAttr(getAttr(hSession, hPuk, CKA_CLASS)) == CKO_PUBLIC_KEY);
+	CPPUNIT_ASSERT(getUlongAttr(getAttr(hSession, hPrk, CKA_KEY_GEN_MECHANISM)) == CKM_EC_MONTGOMERY_KEY_PAIR_GEN);
+	CPPUNIT_ASSERT(getUlongAttr(getAttr(hSession, hPuk, CKA_KEY_GEN_MECHANISM)) == CKM_EC_MONTGOMERY_KEY_PAIR_GEN);
+	CPPUNIT_ASSERT(getBoolAttr(getAttr(hSession, hPrk, CKA_LOCAL)));
+	CPPUNIT_ASSERT(getBoolAttr(getAttr(hSession, hPrk, CKA_DERIVE)));
+	CPPUNIT_ASSERT(!getBoolAttr(getAttr(hSession, hPrk, CKA_SIGN)));
+	CPPUNIT_ASSERT(!getBoolAttr(getAttr(hSession, hPuk, CKA_VERIFY)));
+	CPPUNIT_ASSERT(rawPoint(getAttr(hSession, hPuk, CKA_EC_POINT), pointLen).size() == pointLen);
+
+	// A private key is sensitive, its value may not be read
+	CK_ATTRIBUTE valAttr = { CKA_VALUE, NULL_PTR, 0 };
+	rv = CRYPTOKI_F_PTR( C_GetAttributeValue(hSession, hPrk, &valAttr, 1) );
+	CPPUNIT_ASSERT(rv == CKR_ATTRIBUTE_SENSITIVE);
+
+	// The curve is reported back as given, OID form this time
+	std::vector<CK_BYTE> oid = montgomeryOid(alg);
+	rv = generateMontgomeryKeyPairWith(CKM_EC_MONTGOMERY_KEY_PAIR_GEN, CKK_EC_MONTGOMERY, oid, hSession, hPuk, hPrk);
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	CPPUNIT_ASSERT(getAttr(hSession, hPrk, CKA_EC_PARAMS) == oid);
+	CPPUNIT_ASSERT(getAttr(hSession, hPuk, CKA_EC_PARAMS) == oid);
+
+	// Defaults of the private key: derive, but no signing
+	CPPUNIT_ASSERT(getUlongAttr(getAttr(hSession, hPrk, CKA_KEY_TYPE)) == CKK_EC_MONTGOMERY);
+	CPPUNIT_ASSERT(getBoolAttr(getAttr(hSession, hPrk, CKA_DERIVE)));
+	CPPUNIT_ASSERT(!getBoolAttr(getAttr(hSession, hPrk, CKA_SIGN)));
+	CPPUNIT_ASSERT(!getBoolAttr(getAttr(hSession, hPuk, CKA_VERIFY)));
+
+	// Without a key type in the templates the mechanism decides
+	CK_MECHANISM mechanism = { CKM_EC_MONTGOMERY_KEY_PAIR_GEN, NULL_PTR, 0 };
+	CK_BBOOL bFalse = CK_FALSE;
+	CK_ATTRIBUTE pukAttribs[] = {
+		{ CKA_EC_PARAMS, &oid[0], oid.size() },
+		{ CKA_TOKEN, &bFalse, sizeof(bFalse) }
+	};
+	CK_ATTRIBUTE prkAttribs[] = {
+		{ CKA_TOKEN, &bFalse, sizeof(bFalse) }
+	};
+	rv = CRYPTOKI_F_PTR( C_GenerateKeyPair(hSession, &mechanism, pukAttribs, 2, prkAttribs, 1, &hPuk, &hPrk) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	CPPUNIT_ASSERT(getUlongAttr(getAttr(hSession, hPrk, CKA_KEY_TYPE)) == CKK_EC_MONTGOMERY);
+	CPPUNIT_ASSERT(getUlongAttr(getAttr(hSession, hPuk, CKA_KEY_TYPE)) == CKK_EC_MONTGOMERY);
+}
+
+// RFC 7748, section 6
+void DeriveTests::testMontgomeryDeriveKnownAnswer(const char* alg)
+{
+#ifdef WITH_BOTAN
+	if (strcmp(alg, "X448") == 0)
+		return;
+#endif
+	std::vector<CK_BYTE> priv, peer, expected;
+	if (strcmp(alg, "X25519") == 0)
+	{
+		priv = fromHex("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a");
+		peer = fromHex("de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f");
+		expected = fromHex("4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742");
+	}
+	else
+	{
+		priv = fromHex("9a8f4925d1519f5775cf46b04b5800d4ee9ee8bae8bc5565d498c28dd9c9baf574a9419744897391006382a6f127ab1d9ac2d8c0a598726b");
+		peer = fromHex("3eb7a829b0cd20f5bcfc0b599b6feccf6da4627107bdb0d4f345b43027d8b972fc3e34fb4232a13ca706dcb57aec3dae07bdc1c67bf33609");
+		expected = fromHex("07fff4181ac6cc95ec1c16a94a0f74d12da232ce40a77552281d282bb60c0b56fd2464c335543936521c24403085d59a449a5037514a879d");
+	}
+
+	CK_SESSION_HANDLE hSession = openMontgomerySession();
+	std::vector<CK_BYTE> oid = montgomeryOid(alg);
+
+	CK_OBJECT_CLASS privClass = CKO_PRIVATE_KEY;
+	CK_KEY_TYPE keyType = CKK_EC_MONTGOMERY;
+	CK_BBOOL bFalse = CK_FALSE;
+	CK_BBOOL bTrue = CK_TRUE;
+	CK_ATTRIBUTE privAttribs[] = {
+		{ CKA_CLASS, &privClass, sizeof(privClass) },
+		{ CKA_KEY_TYPE, &keyType, sizeof(keyType) },
+		{ CKA_TOKEN, &bFalse, sizeof(bFalse) },
+		{ CKA_PRIVATE, &bTrue, sizeof(bTrue) },
+		{ CKA_DERIVE, &bTrue, sizeof(bTrue) },
+		{ CKA_SENSITIVE, &bTrue, sizeof(bTrue) },
+		{ CKA_EC_PARAMS, &oid[0], oid.size() },
+		{ CKA_VALUE, &priv[0], priv.size() }
+	};
+	CK_OBJECT_HANDLE hPrk = CK_INVALID_HANDLE;
+	CK_RV rv = CRYPTOKI_F_PTR( C_CreateObject(hSession, privAttribs, sizeof(privAttribs)/sizeof(CK_ATTRIBUTE), &hPrk) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	CPPUNIT_ASSERT(getUlongAttr(getAttr(hSession, hPrk, CKA_KEY_TYPE)) == CKK_EC_MONTGOMERY);
+	CPPUNIT_ASSERT(getBoolAttr(getAttr(hSession, hPrk, CKA_DERIVE)));
+
+	// Raw public value
+	CPPUNIT_ASSERT(deriveSecret(hSession, hPrk, peer) == expected);
+
+	// DER encoded OCTET STRING
+	std::vector<CK_BYTE> der = { 0x04, (CK_BYTE)peer.size() };
+	der.insert(der.end(), peer.begin(), peer.end());
+	CPPUNIT_ASSERT(deriveSecret(hSession, hPrk, der) == expected);
+
+	// A public key object can be created from the same value
+	CK_OBJECT_CLASS pubClass = CKO_PUBLIC_KEY;
+	CK_ATTRIBUTE pubAttribs[] = {
+		{ CKA_CLASS, &pubClass, sizeof(pubClass) },
+		{ CKA_KEY_TYPE, &keyType, sizeof(keyType) },
+		{ CKA_TOKEN, &bFalse, sizeof(bFalse) },
+		{ CKA_EC_PARAMS, &oid[0], oid.size() },
+		{ CKA_EC_POINT, &peer[0], peer.size() }
+	};
+	CK_OBJECT_HANDLE hPuk = CK_INVALID_HANDLE;
+	rv = CRYPTOKI_F_PTR( C_CreateObject(hSession, pubAttribs, sizeof(pubAttribs)/sizeof(CK_ATTRIBUTE), &hPuk) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	CPPUNIT_ASSERT(getUlongAttr(getAttr(hSession, hPuk, CKA_KEY_TYPE)) == CKK_EC_MONTGOMERY);
+	CPPUNIT_ASSERT(deriveSecret(hSession, hPrk, getAttr(hSession, hPuk, CKA_EC_POINT)) == expected);
+}
+
+void DeriveTests::testMontgomeryUnsupportedUses(const char* alg)
+{
+#ifdef WITH_BOTAN
+	if (strcmp(alg, "X448") == 0)
+		return;
+#endif
+	CK_SESSION_HANDLE hSession = openMontgomerySession();
+	CK_OBJECT_HANDLE hPuk, hPrk;
+	CK_RV rv = generateMontgomeryKeyPair(alg, hSession, IN_SESSION, IS_PUBLIC, IN_SESSION, IS_PRIVATE, hPuk, hPrk);
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	// Key agreement keys can not sign or verify
+	CK_MECHANISM eddsa = { CKM_EDDSA, NULL_PTR, 0 };
+	rv = CRYPTOKI_F_PTR( C_SignInit(hSession, &eddsa, hPrk) );
+	CPPUNIT_ASSERT(rv == CKR_KEY_TYPE_INCONSISTENT);
+	rv = CRYPTOKI_F_PTR( C_VerifyInit(hSession, &eddsa, hPuk) );
+	CPPUNIT_ASSERT(rv == CKR_KEY_TYPE_INCONSISTENT);
+
+	// ECDH needs a private key
+	std::vector<CK_BYTE> point = getAttr(hSession, hPuk, CKA_EC_POINT);
+	CK_ECDH1_DERIVE_PARAMS parms = { CKD_NULL, 0, NULL_PTR, (CK_ULONG)point.size(), &point[0] };
+	CK_MECHANISM ecdh = { CKM_ECDH1_DERIVE, &parms, sizeof(parms) };
+	CK_OBJECT_CLASS keyClass = CKO_SECRET_KEY;
+	CK_KEY_TYPE secretType = CKK_GENERIC_SECRET;
+	CK_BBOOL bFalse = CK_FALSE;
+	CK_ATTRIBUTE secretAttribs[] = {
+		{ CKA_CLASS, &keyClass, sizeof(keyClass) },
+		{ CKA_KEY_TYPE, &secretType, sizeof(secretType) },
+		{ CKA_TOKEN, &bFalse, sizeof(bFalse) }
+	};
+	CK_OBJECT_HANDLE hSecret = CK_INVALID_HANDLE;
+	rv = CRYPTOKI_F_PTR( C_DeriveKey(hSession, &ecdh, hPuk, secretAttribs, 3, &hSecret) );
+	CPPUNIT_ASSERT(rv != CKR_OK);
+	CPPUNIT_ASSERT(hSecret == CK_INVALID_HANDLE);
+
+	// A key without CKA_DERIVE can not be used for ECDH
+	CK_BYTE oidBytes[] = { 0x06, 0x03, 0x2b, 0x65, 0x6e };
+	CK_BYTE oid448[] = { 0x06, 0x03, 0x2b, 0x65, 0x6f };
+	CK_BYTE* oid = strcmp(alg, "X448") == 0 ? oid448 : oidBytes;
+	CK_MECHANISM gen = { CKM_EC_MONTGOMERY_KEY_PAIR_GEN, NULL_PTR, 0 };
+	CK_ATTRIBUTE pukAttribs[] = {
+		{ CKA_EC_PARAMS, oid, sizeof(oidBytes) },
+		{ CKA_TOKEN, &bFalse, sizeof(bFalse) }
+	};
+	CK_ATTRIBUTE prkAttribs[] = {
+		{ CKA_TOKEN, &bFalse, sizeof(bFalse) },
+		{ CKA_DERIVE, &bFalse, sizeof(bFalse) }
+	};
+	CK_OBJECT_HANDLE hPuk2, hPrk2;
+	rv = CRYPTOKI_F_PTR( C_GenerateKeyPair(hSession, &gen, pukAttribs, 2, prkAttribs, 2, &hPuk2, &hPrk2) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	rv = CRYPTOKI_F_PTR( C_DeriveKey(hSession, &ecdh, hPrk2, secretAttribs, 3, &hSecret) );
+	CPPUNIT_ASSERT(rv == CKR_KEY_FUNCTION_NOT_PERMITTED);
+}
+
+void DeriveTests::testMontgomeryCurveChecks(const char* alg)
+{
+#ifdef WITH_BOTAN
+	if (strcmp(alg, "X448") == 0)
+		return;
+#endif
+	CK_SESSION_HANDLE hSession = openMontgomerySession();
+	CK_OBJECT_HANDLE hPuk, hPrk;
+	std::vector<CK_BYTE> montgomery = montgomeryOid(alg);
+	std::vector<CK_BYTE> ed25519 = montgomeryOid("Ed25519");
+	std::vector<CK_BYTE> ed448 = montgomeryOid("Ed448");
+	std::vector<CK_BYTE> p256 = { 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07 };
+	std::vector<CK_BYTE> edwardsName = { 0x13, 0x0c, 'e', 'd', 'w', 'a', 'r', 'd', 's', '2', '5', '5', '1', '9' };
+	CK_RV rv;
+
+	// The Montgomery mechanism only takes Montgomery curves
+	rv = generateMontgomeryKeyPairWith(CKM_EC_MONTGOMERY_KEY_PAIR_GEN, CKK_EC_MONTGOMERY, ed25519, hSession, hPuk, hPrk);
+	CPPUNIT_ASSERT(rv == CKR_CURVE_NOT_SUPPORTED);
+	CPPUNIT_ASSERT(hPuk == CK_INVALID_HANDLE && hPrk == CK_INVALID_HANDLE);
+	rv = generateMontgomeryKeyPairWith(CKM_EC_MONTGOMERY_KEY_PAIR_GEN, CKK_EC_MONTGOMERY, ed448, hSession, hPuk, hPrk);
+	CPPUNIT_ASSERT(rv == CKR_CURVE_NOT_SUPPORTED);
+	rv = generateMontgomeryKeyPairWith(CKM_EC_MONTGOMERY_KEY_PAIR_GEN, CKK_EC_MONTGOMERY, edwardsName, hSession, hPuk, hPrk);
+	CPPUNIT_ASSERT(rv == CKR_CURVE_NOT_SUPPORTED);
+	rv = generateMontgomeryKeyPairWith(CKM_EC_MONTGOMERY_KEY_PAIR_GEN, CKK_EC_MONTGOMERY, p256, hSession, hPuk, hPrk);
+	CPPUNIT_ASSERT(rv == CKR_CURVE_NOT_SUPPORTED);
+
+	// The Edwards mechanism only takes Edwards curves
+	rv = generateMontgomeryKeyPairWith(CKM_EC_EDWARDS_KEY_PAIR_GEN, CKK_EC_EDWARDS, montgomery, hSession, hPuk, hPrk);
+	CPPUNIT_ASSERT(rv == CKR_CURVE_NOT_SUPPORTED);
+	CPPUNIT_ASSERT(hPuk == CK_INVALID_HANDLE && hPrk == CK_INVALID_HANDLE);
+	rv = generateMontgomeryKeyPairWith(CKM_EC_EDWARDS_KEY_PAIR_GEN, CKK_EC_EDWARDS, ed25519, hSession, hPuk, hPrk);
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	// The key type of the templates must match the mechanism
+	rv = generateMontgomeryKeyPairWith(CKM_EC_MONTGOMERY_KEY_PAIR_GEN, CKK_EC_EDWARDS, montgomery, hSession, hPuk, hPrk);
+	CPPUNIT_ASSERT(rv == CKR_TEMPLATE_INCONSISTENT);
+	rv = generateMontgomeryKeyPairWith(CKM_EC_MONTGOMERY_KEY_PAIR_GEN, CKK_EC, montgomery, hSession, hPuk, hPrk);
+	CPPUNIT_ASSERT(rv == CKR_TEMPLATE_INCONSISTENT);
+	rv = generateMontgomeryKeyPairWith(CKM_EC_EDWARDS_KEY_PAIR_GEN, CKK_EC_MONTGOMERY, ed25519, hSession, hPuk, hPrk);
+	CPPUNIT_ASSERT(rv == CKR_TEMPLATE_INCONSISTENT);
+
+	// The curve is required
+	CK_MECHANISM gen = { CKM_EC_MONTGOMERY_KEY_PAIR_GEN, NULL_PTR, 0 };
+	rv = CRYPTOKI_F_PTR( C_GenerateKeyPair(hSession, &gen, NULL_PTR, 0, NULL_PTR, 0, &hPuk, &hPrk) );
+	CPPUNIT_ASSERT(rv == CKR_TEMPLATE_INCOMPLETE);
+}
+
+void DeriveTests::testMontgomeryTokenPersistence(const char* alg)
+{
+#ifdef WITH_BOTAN
+	if (strcmp(alg, "X448") == 0)
+		return;
+#endif
+	CK_SESSION_HANDLE hSession = openMontgomerySession();
+	std::vector<CK_BYTE> oid = montgomeryOid(alg);
+	CK_MECHANISM gen = { CKM_EC_MONTGOMERY_KEY_PAIR_GEN, NULL_PTR, 0 };
+	CK_BBOOL bTrue = CK_TRUE;
+	CK_BBOOL bFalse = CK_FALSE;
+	CK_BYTE label[] = "montgomery-persistence";
+	CK_ATTRIBUTE pukAttribs[] = {
+		{ CKA_EC_PARAMS, &oid[0], oid.size() },
+		{ CKA_TOKEN, &bTrue, sizeof(bTrue) },
+		{ CKA_LABEL, label, sizeof(label) - 1 }
+	};
+	CK_ATTRIBUTE prkAttribs[] = {
+		{ CKA_TOKEN, &bTrue, sizeof(bTrue) },
+		{ CKA_PRIVATE, &bTrue, sizeof(bTrue) },
+		{ CKA_LABEL, label, sizeof(label) - 1 }
+	};
+	CK_OBJECT_HANDLE hPuk = CK_INVALID_HANDLE, hPrk = CK_INVALID_HANDLE;
+	CK_RV rv = CRYPTOKI_F_PTR( C_GenerateKeyPair(hSession, &gen, pukAttribs, 3, prkAttribs, 3, &hPuk, &hPrk) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	// Session pair of the peer
+	CK_OBJECT_HANDLE hPuk2, hPrk2;
+	rv = generateMontgomeryKeyPair(alg, hSession, IN_SESSION, IS_PUBLIC, IN_SESSION, IS_PUBLIC, hPuk2, hPrk2);
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	std::vector<CK_BYTE> peerPoint = getAttr(hSession, hPuk2, CKA_EC_POINT);
+	std::vector<CK_BYTE> ourPoint = getAttr(hSession, hPuk, CKA_EC_POINT);
+	std::vector<CK_BYTE> secret = deriveSecret(hSession, hPrk, peerPoint);
+	CPPUNIT_ASSERT(deriveSecret(hSession, hPrk2, ourPoint) == secret);
+
+	// Reload everything from the token
+	rv = CRYPTOKI_F_PTR( C_Finalize(NULL_PTR) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	rv = CRYPTOKI_F_PTR( C_Initialize(NULL_PTR) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	rv = CRYPTOKI_F_PTR( C_OpenSession(m_initializedTokenSlotID, CKF_SERIAL_SESSION | CKF_RW_SESSION, NULL_PTR, NULL_PTR, &hSession) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	rv = CRYPTOKI_F_PTR( C_Login(hSession,CKU_USER,m_userPin1,m_userPin1Length) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	CK_OBJECT_CLASS pubClass = CKO_PUBLIC_KEY;
+	CK_OBJECT_CLASS privClass = CKO_PRIVATE_KEY;
+	CK_OBJECT_HANDLE found[2];
+	CK_ULONG nFound = 0;
+	CK_ATTRIBUTE findPriv[] = {
+		{ CKA_CLASS, &privClass, sizeof(privClass) },
+		{ CKA_LABEL, label, sizeof(label) - 1 }
+	};
+	rv = CRYPTOKI_F_PTR( C_FindObjectsInit(hSession, findPriv, 2) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	rv = CRYPTOKI_F_PTR( C_FindObjects(hSession, found, 2, &nFound) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	rv = CRYPTOKI_F_PTR( C_FindObjectsFinal(hSession) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	CPPUNIT_ASSERT(nFound == 1);
+	hPrk = found[0];
+
+	CK_ATTRIBUTE findPub[] = {
+		{ CKA_CLASS, &pubClass, sizeof(pubClass) },
+		{ CKA_LABEL, label, sizeof(label) - 1 }
+	};
+	rv = CRYPTOKI_F_PTR( C_FindObjectsInit(hSession, findPub, 2) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	rv = CRYPTOKI_F_PTR( C_FindObjects(hSession, found, 2, &nFound) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	rv = CRYPTOKI_F_PTR( C_FindObjectsFinal(hSession) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	CPPUNIT_ASSERT(nFound == 1);
+	hPuk = found[0];
+
+	CPPUNIT_ASSERT(getUlongAttr(getAttr(hSession, hPrk, CKA_KEY_TYPE)) == CKK_EC_MONTGOMERY);
+	CPPUNIT_ASSERT(getUlongAttr(getAttr(hSession, hPuk, CKA_KEY_TYPE)) == CKK_EC_MONTGOMERY);
+	CPPUNIT_ASSERT(getBoolAttr(getAttr(hSession, hPrk, CKA_DERIVE)));
+	CPPUNIT_ASSERT(!getBoolAttr(getAttr(hSession, hPrk, CKA_SIGN)));
+	CPPUNIT_ASSERT(getAttr(hSession, hPrk, CKA_EC_PARAMS) == oid);
+	CPPUNIT_ASSERT(getAttr(hSession, hPuk, CKA_EC_PARAMS) == oid);
+	CPPUNIT_ASSERT(getAttr(hSession, hPuk, CKA_EC_POINT) == ourPoint);
+
+	// The reloaded private key still computes the same secret
+	CPPUNIT_ASSERT(deriveSecret(hSession, hPrk, peerPoint) == secret);
+
+	rv = CRYPTOKI_F_PTR( C_DestroyObject(hSession, hPrk) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	rv = CRYPTOKI_F_PTR( C_DestroyObject(hSession, hPuk) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	(void) bFalse;
+}
+
+void DeriveTests::testMontgomeryWrapUnwrap(const char* alg)
+{
+#ifdef WITH_BOTAN
+	if (strcmp(alg, "X448") == 0)
+		return;
+#endif
+	CK_SESSION_HANDLE hSession = openMontgomerySession();
+	std::vector<CK_BYTE> oid = montgomeryOid(alg);
+	CK_BBOOL bTrue = CK_TRUE;
+	CK_BBOOL bFalse = CK_FALSE;
+	CK_RV rv;
+
+	// The wrapping key
+	CK_MECHANISM aesGen = { CKM_AES_KEY_GEN, NULL_PTR, 0 };
+	CK_ULONG aesLen = 32;
+	CK_ATTRIBUTE aesAttribs[] = {
+		{ CKA_TOKEN, &bFalse, sizeof(bFalse) },
+		{ CKA_WRAP, &bTrue, sizeof(bTrue) },
+		{ CKA_UNWRAP, &bTrue, sizeof(bTrue) },
+		{ CKA_VALUE_LEN, &aesLen, sizeof(aesLen) }
+	};
+	CK_OBJECT_HANDLE hAes = CK_INVALID_HANDLE;
+	rv = CRYPTOKI_F_PTR( C_GenerateKey(hSession, &aesGen, aesAttribs, 4, &hAes) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	// An extractable Montgomery key
+	CK_MECHANISM gen = { CKM_EC_MONTGOMERY_KEY_PAIR_GEN, NULL_PTR, 0 };
+	CK_ATTRIBUTE pukAttribs[] = {
+		{ CKA_EC_PARAMS, &oid[0], oid.size() },
+		{ CKA_TOKEN, &bFalse, sizeof(bFalse) }
+	};
+	CK_ATTRIBUTE prkAttribs[] = {
+		{ CKA_TOKEN, &bFalse, sizeof(bFalse) },
+		{ CKA_SENSITIVE, &bFalse, sizeof(bFalse) },
+		{ CKA_EXTRACTABLE, &bTrue, sizeof(bTrue) }
+	};
+	CK_OBJECT_HANDLE hPuk = CK_INVALID_HANDLE, hPrk = CK_INVALID_HANDLE;
+	rv = CRYPTOKI_F_PTR( C_GenerateKeyPair(hSession, &gen, pukAttribs, 2, prkAttribs, 3, &hPuk, &hPrk) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	std::vector<CK_BYTE> value = getAttr(hSession, hPrk, CKA_VALUE);
+
+	CK_MECHANISM wrap = { CKM_AES_KEY_WRAP_PAD, NULL_PTR, 0 };
+	CK_BYTE wrapped[256];
+	CK_ULONG wrappedLen = sizeof(wrapped);
+	rv = CRYPTOKI_F_PTR( C_WrapKey(hSession, &wrap, hAes, hPrk, wrapped, &wrappedLen) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	CK_OBJECT_CLASS privClass = CKO_PRIVATE_KEY;
+	CK_KEY_TYPE keyType = CKK_EC_MONTGOMERY;
+	CK_ATTRIBUTE unwrapAttribs[] = {
+		{ CKA_CLASS, &privClass, sizeof(privClass) },
+		{ CKA_KEY_TYPE, &keyType, sizeof(keyType) },
+		{ CKA_TOKEN, &bFalse, sizeof(bFalse) },
+		{ CKA_PRIVATE, &bTrue, sizeof(bTrue) },
+		{ CKA_DERIVE, &bTrue, sizeof(bTrue) },
+		{ CKA_SENSITIVE, &bFalse, sizeof(bFalse) },
+		{ CKA_EXTRACTABLE, &bTrue, sizeof(bTrue) }
+	};
+	CK_OBJECT_HANDLE hPrk2 = CK_INVALID_HANDLE;
+	rv = CRYPTOKI_F_PTR( C_UnwrapKey(hSession, &wrap, hAes, wrapped, wrappedLen, unwrapAttribs, 7, &hPrk2) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	CPPUNIT_ASSERT(getUlongAttr(getAttr(hSession, hPrk2, CKA_KEY_TYPE)) == CKK_EC_MONTGOMERY);
+	CPPUNIT_ASSERT(getAttr(hSession, hPrk2, CKA_VALUE) == value);
+	CPPUNIT_ASSERT(getAttr(hSession, hPrk2, CKA_EC_PARAMS) == oid);
+
+	// Both private keys agree with a third party
+	CK_OBJECT_HANDLE hPuk3, hPrk3;
+	rv = generateMontgomeryKeyPair(alg, hSession, IN_SESSION, IS_PUBLIC, IN_SESSION, IS_PUBLIC, hPuk3, hPrk3);
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	std::vector<CK_BYTE> peerPoint = getAttr(hSession, hPuk3, CKA_EC_POINT);
+	CPPUNIT_ASSERT(deriveSecret(hSession, hPrk2, peerPoint) == deriveSecret(hSession, hPrk, peerPoint));
+	CPPUNIT_ASSERT(deriveSecret(hSession, hPrk3, getAttr(hSession, hPuk, CKA_EC_POINT)) == deriveSecret(hSession, hPrk2, peerPoint));
 }
 #endif
 

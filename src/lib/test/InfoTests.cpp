@@ -335,6 +335,51 @@ void InfoTests::testGetMechanismInfo()
 }
 
 
+#ifdef WITH_EDDSA
+void InfoTests::testGetMechanismInfoMontgomery()
+{
+	CK_RV rv;
+	CK_MECHANISM_INFO info;
+	CK_ULONG ulMechCount = 0;
+
+	// Just make sure that we finalize any previous failed tests
+	CRYPTOKI_F_PTR( C_Finalize(NULL_PTR) );
+
+	rv = CRYPTOKI_F_PTR( C_Initialize(NULL_PTR) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	rv = CRYPTOKI_F_PTR( C_GetMechanismList(m_initializedTokenSlotID, NULL_PTR, &ulMechCount) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	std::vector<CK_MECHANISM_TYPE> list(ulMechCount);
+	rv = CRYPTOKI_F_PTR( C_GetMechanismList(m_initializedTokenSlotID, &list[0], &ulMechCount) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	bool hasMontgomeryGen = false, hasEdwardsGen = false, hasEcdh = false;
+	for (CK_ULONG i = 0; i < ulMechCount; i++)
+	{
+		if (list[i] == CKM_EC_MONTGOMERY_KEY_PAIR_GEN) hasMontgomeryGen = true;
+		if (list[i] == CKM_EC_EDWARDS_KEY_PAIR_GEN) hasEdwardsGen = true;
+		if (list[i] == CKM_ECDH1_DERIVE) hasEcdh = true;
+	}
+	CPPUNIT_ASSERT(hasMontgomeryGen);
+	CPPUNIT_ASSERT(hasEdwardsGen);
+	CPPUNIT_ASSERT(hasEcdh);
+
+	rv = CRYPTOKI_F_PTR( C_GetMechanismInfo(m_initializedTokenSlotID, CKM_EC_MONTGOMERY_KEY_PAIR_GEN, &info) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	CPPUNIT_ASSERT(info.flags & CKF_GENERATE_KEY_PAIR);
+	CPPUNIT_ASSERT(!(info.flags & (CKF_SIGN | CKF_VERIFY | CKF_DERIVE)));
+	CPPUNIT_ASSERT(info.ulMinKeySize <= 255);
+	CPPUNIT_ASSERT(info.ulMaxKeySize >= 255);
+
+	rv = CRYPTOKI_F_PTR( C_GetMechanismInfo(m_initializedTokenSlotID, CKM_ECDH1_DERIVE, &info) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	CPPUNIT_ASSERT(info.flags & CKF_DERIVE);
+
+	CRYPTOKI_F_PTR( C_Finalize(NULL_PTR) );
+}
+#endif
+
 #ifndef P11_SHARED_LIBRARY
 void InfoTests::testGetMechanismListConfig()
 {

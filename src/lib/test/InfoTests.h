@@ -47,6 +47,9 @@ class InfoTests : public TestsNoPINInitBase
 	CPPUNIT_TEST(testGetTokenInfo);
 	CPPUNIT_TEST(testGetMechanismList);
 	CPPUNIT_TEST(testGetMechanismInfo);
+#ifdef WITH_EDDSA
+	CPPUNIT_TEST(testGetMechanismInfoMontgomery);
+#endif
 #ifndef P11_SHARED_LIBRARY
 	CPPUNIT_TEST(testGetSlotInfoAlt);
 	CPPUNIT_TEST(testGetMechanismListConfig);
@@ -63,6 +66,9 @@ public:
 	void testGetTokenInfo();
 	void testGetMechanismList();
 	void testGetMechanismInfo();
+#ifdef WITH_EDDSA
+	void testGetMechanismInfoMontgomery();
+#endif
 #ifndef P11_SHARED_LIBRARY
 	void testGetSlotInfoAlt();
 	void testGetMechanismListConfig();
