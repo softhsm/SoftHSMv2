@@ -385,3 +385,17 @@ ByteString ByteString::serialise() const
 	return rv;
 }
 
+/* static */ bool ByteString::chainDeserialiseChecked(ByteString& serialised, ByteString& out)
+{
+	// Need the 8 byte length prefix, and all the bytes it declares
+	if (serialised.size() < 8) return false;
+
+	unsigned long len = serialised.long_val();
+
+	if (len > serialised.size() - 8) return false;
+
+	serialised.split(8);
+	out = serialised.split((size_t) len);
+
+	return true;
+}

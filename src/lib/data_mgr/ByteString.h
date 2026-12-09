@@ -118,6 +118,11 @@ public:
 
 	static ByteString chainDeserialise(ByteString& serialised);
 
+	// Like chainDeserialise, but fails (returning false and leaving both
+	// arguments untouched) if the length prefix or the data it declares
+	// is not completely available
+	static bool chainDeserialiseChecked(ByteString& serialised, ByteString& out);
+
 private:
 	std::vector<unsigned char, SecureAllocator<unsigned char> > byteString;
 };

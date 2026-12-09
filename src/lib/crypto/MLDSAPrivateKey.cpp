@@ -90,8 +90,16 @@ ByteString MLDSAPrivateKey::serialise() const
 
 bool MLDSAPrivateKey::deserialise(ByteString& serialised)
 {
-	ByteString deserializedSeed = ByteString::chainDeserialise(serialised);
-	ByteString deserializedValue = ByteString::chainDeserialise(serialised);
+	ByteString deserializedSeed;
+	ByteString deserializedValue;
+
+	// Reject truncated fields and trailing data before touching key state
+	if (!ByteString::chainDeserialiseChecked(serialised, deserializedSeed) ||
+	    !ByteString::chainDeserialiseChecked(serialised, deserializedValue) ||
+	    serialised.size() != 0)
+	{
+		return false;
+	}
 
 	const size_t valueLen = deserializedValue.size();
 	if (deserializedSeed.size() != MLDSAParameters::ML_DSA_SEED_LENGTH ||
