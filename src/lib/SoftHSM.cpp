@@ -14756,6 +14756,16 @@ CK_RV SoftHSM::CreateObject(CK_SESSION_HANDLE hSession, CK_ATTRIBUTE_PTR pTempla
 	}
 #endif
 
+#ifdef WITH_EDDSA
+	// Refuse Edwards keys that could never be used, instead of failing at first use
+	if (op == OBJECT_OP_CREATE && keyType == CKK_EC_EDWARDS && (objClass == CKO_PUBLIC_KEY || objClass == CKO_PRIVATE_KEY))
+	{
+		rv = EDDSAUtil::checkKeyTemplate(objClass, pTemplate, ulCount);
+		if (rv != CKR_OK)
+			return rv;
+	}
+#endif
+
 	// Change order of attributes
 	const CK_ULONG maxAttribs = 32;
 	CK_ATTRIBUTE attribs[maxAttribs];

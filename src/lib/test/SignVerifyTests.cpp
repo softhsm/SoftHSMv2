@@ -42,6 +42,7 @@
 #include <config.h>
 #include <stdlib.h>
 #include <string.h>
+#include <string>
 #include "SignVerifyTests.h"
 #if defined(WITH_SLH_DSA) && !defined(P11_SHARED_LIBRARY)
 #include <openssl/evp.h>
@@ -1452,6 +1453,69 @@ void SignVerifyTests::testEdSignVerifyInvalidParams()
 		rv = CRYPTOKI_F_PTR( C_VerifyInit(hSessionRO,&mechanisms[i],hPuk) );
 		CPPUNIT_ASSERT_EQUAL((CK_RV) CKR_MECHANISM_PARAM_INVALID, rv);
 	}
+}
+
+// Issue #932: C_CreateObject has to refuse an Edwards private key that cannot be used
+void SignVerifyTests::testEdPrivateKeyImportValidation()
+{
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR(C_Finalize(NULL_PTR)));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR(C_Initialize(NULL_PTR)));
+	CK_SESSION_HANDLE session;
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR(C_OpenSession(m_initializedTokenSlotID,
+		CKF_SERIAL_SESSION | CKF_RW_SESSION, NULL_PTR, NULL_PTR, &session)));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR(C_Login(session, CKU_USER, m_userPin1, m_userPin1Length)));
+
+	CK_OBJECT_CLASS cls = CKO_PRIVATE_KEY;
+	CK_KEY_TYPE keyType = CKK_EC_EDWARDS;
+	CK_BBOOL bTrue = CK_TRUE, bFalse = CK_FALSE;
+	CK_BYTE ed25519Oid[] = { 0x06, 0x03, 0x2B, 0x65, 0x70 };
+	CK_BYTE ed25519Name[] = { 0x13, 0x0c, 'e', 'd', 'w', 'a', 'r', 'd', 's', '2', '5', '5', '1', '9' };
+	CK_BYTE x25519Oid[] = { 0x06, 0x03, 0x2B, 0x65, 0x6E };
+	CK_BYTE x25519Name[] = { 0x13, 0x0a, 'c', 'u', 'r', 'v', 'e', '2', '5', '5', '1', '9' };
+	CK_BYTE value[33];
+	for (size_t i = 0; i < sizeof(value); i++) value[i] = (CK_BYTE)(0x40 + i);
+
+	struct {
+		CK_BYTE* params;
+		CK_ULONG paramsLen;
+		CK_ULONG valueLen;
+		CK_RV expected;
+	} cases[] = {
+		{ ed25519Oid, sizeof(ed25519Oid), 32, CKR_OK },
+		{ ed25519Name, sizeof(ed25519Name), 32, CKR_OK },
+		{ x25519Oid, sizeof(x25519Oid), 32, CKR_ATTRIBUTE_VALUE_INVALID },
+		{ x25519Name, sizeof(x25519Name), 32, CKR_ATTRIBUTE_VALUE_INVALID },
+		{ ed25519Oid, sizeof(ed25519Oid), 31, CKR_ATTRIBUTE_VALUE_INVALID },
+		{ ed25519Oid, sizeof(ed25519Oid), 33, CKR_ATTRIBUTE_VALUE_INVALID },
+		{ ed25519Oid, sizeof(ed25519Oid), 0, CKR_ATTRIBUTE_VALUE_INVALID },
+	};
+	for (size_t i = 0; i < sizeof(cases)/sizeof(cases[0]); i++)
+	{
+		CK_ATTRIBUTE attribs[] = {
+			{ CKA_CLASS, &cls, sizeof(cls) },
+			{ CKA_KEY_TYPE, &keyType, sizeof(keyType) },
+			{ CKA_TOKEN, &bFalse, sizeof(bFalse) },
+			{ CKA_SENSITIVE, &bTrue, sizeof(bTrue) },
+			{ CKA_SIGN, &bTrue, sizeof(bTrue) },
+			{ CKA_EC_PARAMS, cases[i].params, cases[i].paramsLen },
+			{ CKA_VALUE, value, cases[i].valueLen }
+		};
+		CK_OBJECT_HANDLE hKey = CK_INVALID_HANDLE;
+		CK_RV rv = CRYPTOKI_F_PTR(C_CreateObject(session, attribs, sizeof(attribs)/sizeof(CK_ATTRIBUTE), &hKey));
+		CPPUNIT_ASSERT_EQUAL_MESSAGE("case " + std::to_string(i), cases[i].expected, rv);
+		if (rv == CKR_OK)
+		{
+			// An imported key has to be usable
+			CK_MECHANISM mechanism = { CKM_EDDSA, NULL_PTR, 0 };
+			CK_BYTE sig[64];
+			CK_ULONG sigLen = sizeof(sig);
+			CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR(C_SignInit(session, &mechanism, hKey)));
+			CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR(C_Sign(session, (CK_BYTE_PTR)"abc", 3, sig, &sigLen)));
+			CPPUNIT_ASSERT_EQUAL(CK_ULONG(64), sigLen);
+			CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR(C_DestroyObject(session, hKey)));
+		}
+	}
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR(C_CloseSession(session)));
 }
 #endif
 

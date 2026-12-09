@@ -25,6 +25,13 @@ public:
 
 	// Translate the CKM_EDDSA mechanism parameters, if any, into an EDDSAMechanismParam
 	static CK_RV getEddsaParam(CK_MECHANISM_PTR pMechanism, EDDSAMechanismParam& eddsaParam, MechanismParam** mechanismParam);
+
+	// Size in bytes of the keys of the EdDSA curve named by a DER encoded CKA_EC_PARAMS
+	// (an OID or a curveName PrintableString), or 0 when it does not name Ed25519 or Ed448
+	static CK_ULONG getKeyLength(const CK_BYTE* params, CK_ULONG paramsLen);
+
+	// Validate the attributes of a CKK_EC_EDWARDS key given to C_CreateObject
+	static CK_RV checkKeyTemplate(CK_OBJECT_CLASS objClass, CK_ATTRIBUTE_PTR pTemplate, CK_ULONG ulCount);
 };
 
 #endif // !WITH_EDDSA
