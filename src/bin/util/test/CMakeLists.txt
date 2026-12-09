@@ -80,6 +80,17 @@ add_test(
 		bash ${CMAKE_CURRENT_SOURCE_DIR}/p11engine-test.sh
 )
 
+add_executable(ec-montgomery-check
+	ec-montgomery-check.cpp
+	${PROJECT_SOURCE_DIR}/../../common/library.cpp
+)
+target_include_directories(ec-montgomery-check PRIVATE
+	${PROJECT_SOURCE_DIR}/../../common
+	${PROJECT_SOURCE_DIR}/../../../lib/pkcs11
+)
+target_link_libraries(ec-montgomery-check ${CMAKE_DL_LIBS})
+target_compile_options(ec-montgomery-check PRIVATE ${COMPILE_OPTIONS})
+
 # Make tests returning code 77 considered as skipped, to avoid marking the test suite as failed when running on an unsupported OpenSSL version or with a Botan-based SoftHSM2.
 set_tests_properties(${PROJECT_NAME}-ml-dsa PROPERTIES SKIP_RETURN_CODE 77)
 set_tests_properties(${PROJECT_NAME}-ml-kem PROPERTIES SKIP_RETURN_CODE 77)
