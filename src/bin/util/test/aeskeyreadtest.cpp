@@ -4,11 +4,14 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 /*
- * Tests the AES key file reader of softhsm2-util: a stream that delivers
- * some bytes and then fails must not yield a (truncated) key.
+ * Import-level test of softhsm2-util's AES key import: fopen() is interposed
+ * to hand out streams that deliver some bytes and then fail, and the PKCS#11
+ * function list is a mock counting C_CreateObject calls. A failed read must
+ * never reach C_CreateObject.
  */
 
 #include <config.h>
+#include "softhsm2-util.h"
 #include "softhsm2-util-aes.h"
 
 #include <stdio.h>
@@ -65,39 +68,65 @@ static void check(bool cond, const char* what)
 	}
 }
 
-static bool run(size_t total, bool failAtEnd, size_t* outLen)
+static Cookie gCookie;
+
+// Interposes libc's fopen for the whole executable (including the importer).
+extern "C" FILE* fopen(const char* path, const char* mode)
 {
-	unsigned char buf[SOFTHSM_UTIL_MAX_AES_KEY_FILE_SIZE];
-	Cookie ck = { total, 0, failAtEnd };
-	FILE* fp = openStream(&ck);
-	if (fp == NULL)
+	if (strcmp(path, "cookie-key") == 0)
 	{
-		fprintf(stderr, "FAIL: fopencookie\n");
-		exit(1);
+		return openStream(&gCookie);
 	}
-	*outLen = 0;
-	bool rv = crypto_read_aes_key_stream(fp, buf, sizeof(buf), outLen);
-	fclose(fp);
-	return rv;
+	return NULL;
+}
+
+CK_FUNCTION_LIST_PTR p11;
+
+static int createCalls = 0;
+static CK_ULONG createdValueLen = 0;
+
+static CK_RV mockCreateObject(CK_SESSION_HANDLE, CK_ATTRIBUTE_PTR t, CK_ULONG n, CK_OBJECT_HANDLE_PTR)
+{
+	createCalls++;
+	for (CK_ULONG i = 0; i < n; i++)
+	{
+		if (t[i].type == CKA_VALUE) createdValueLen = t[i].ulValueLen;
+	}
+	return CKR_OK;
+}
+
+// Returns the importer's result; createCalls/createdValueLen describe what was created
+static int run(size_t total, bool failAtEnd)
+{
+	gCookie.total = total;
+	gCookie.pos = 0;
+	gCookie.failAtEnd = failAtEnd;
+	createCalls = 0;
+	createdValueLen = 0;
+	char path[] = "cookie-key", label[] = "l", id[] = { 1 };
+	return crypto_import_aes_key(1, path, label, id, sizeof(id));
 }
 
 int main()
 {
-	size_t len;
+	CK_FUNCTION_LIST list;
+	memset(&list, 0, sizeof(list));
+	list.C_CreateObject = mockCreateObject;
+	p11 = &list;
 
-	// 16 bytes followed by an I/O error: must not be accepted as AES-128
-	check(!run(16, true, &len), "partial read then I/O error (16 bytes)");
-	check(!run(32, true, &len), "partial read then I/O error (32 bytes)");
+	// 16 or 32 bytes followed by an I/O error: import must fail, nothing created
+	check(run(16, true) != 0 && createCalls == 0, "partial read then I/O error (16 bytes)");
+	check(run(32, true) != 0 && createCalls == 0, "partial read then I/O error (32 bytes)");
 
-	// Complete reads of every valid AES length
-	check(run(16, false, &len) && len == 16, "16 byte key");
-	check(run(24, false, &len) && len == 24, "24 byte key");
-	check(run(32, false, &len) && len == 32, "32 byte key");
+	// Complete reads of every valid AES length are imported once, in full
+	check(run(16, false) == 0 && createCalls == 1 && createdValueLen == 16, "16 byte key");
+	check(run(24, false) == 0 && createCalls == 1 && createdValueLen == 24, "24 byte key");
+	check(run(32, false) == 0 && createCalls == 1 && createdValueLen == 32, "32 byte key");
 
-	// Invalid lengths
-	check(!run(0, false, &len), "empty file");
-	check(!run(17, false, &len), "17 byte file");
-	check(!run(SOFTHSM_UTIL_MAX_AES_KEY_FILE_SIZE, false, &len), "oversized file");
+	// Invalid lengths are rejected before creation
+	check(run(0, false) != 0 && createCalls == 0, "empty file");
+	check(run(17, false) != 0 && createCalls == 0, "17 byte file");
+	check(run(SOFTHSM_UTIL_MAX_AES_KEY_FILE_SIZE, false) != 0 && createCalls == 0, "oversized file");
 
 	return failures == 0 ? 0 : 1;
 }

@@ -1,7 +1,7 @@
 project(softhsm2utiltest)
 
 add_executable(aeskeyreadtest aeskeyreadtest.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../softhsm2-util-aes.cpp)
-target_include_directories(aeskeyreadtest PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/.. ${CMAKE_SOURCE_DIR})
+target_include_directories(aeskeyreadtest PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/.. ${CMAKE_CURRENT_SOURCE_DIR}/../../../lib/pkcs11 ${CMAKE_SOURCE_DIR})
 add_test(NAME ${PROJECT_NAME}-aes-key-read COMMAND aeskeyreadtest)
 set_tests_properties(${PROJECT_NAME}-aes-key-read PROPERTIES SKIP_RETURN_CODE 77)
 

@@ -12,7 +12,7 @@ SCRIPTS_TESTS =			ed25519-import-key-test.sh x25519-import-key-test.sh \
 aeskeyreadtest_SOURCES =	aeskeyreadtest.cpp \
 				../softhsm2-util-aes.cpp
 
-aeskeyreadtest_CPPFLAGS =	-I$(srcdir)/..
+aeskeyreadtest_CPPFLAGS =	-I$(srcdir)/.. -I$(srcdir)/../../../lib/pkcs11
 
 AUTOMAKE_OPTIONS =		subdir-objects
 
