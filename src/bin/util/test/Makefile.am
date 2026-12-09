@@ -4,7 +4,7 @@ TESTS_ENVIRONMENT =		top_builddir='$(top_builddir)' top_srcdir='$(top_srcdir)' s
 
 check_PROGRAMS =		aeskeyreadtest
 
-SCRIPTS_TESTS =			ed25519-import-key-test.sh x25519-import-key-test.sh \
+SCRIPTS_TESTS =			aes-import-key-test.sh ed25519-import-key-test.sh x25519-import-key-test.sh \
 				ed448-import-key-test.sh x448-import-key-test.sh \
 				mldsa44-import-key-test.sh mlkem512-import-key-test.sh p11prov-test.sh \
 				p11engine-test.sh
@@ -29,6 +29,7 @@ EXTRA_DIST =			$(srcdir)/aeskeyreadtest.cpp \
 				$(srcdir)/x25519-import-key-test.sh \
 				$(srcdir)/ed448-import-key-test.sh \
 				$(srcdir)/x448-import-key-test.sh \
+				$(srcdir)/aes-import-key-test.sh \
 				$(srcdir)/mldsa44-import-key-test.sh \
 				$(srcdir)/mlkem512-import-key-test.sh \
 				$(srcdir)/p11prov-test.sh \

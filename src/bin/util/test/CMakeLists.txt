@@ -6,6 +6,16 @@ add_test(NAME ${PROJECT_NAME}-aes-key-read COMMAND aeskeyreadtest)
 set_tests_properties(${PROJECT_NAME}-aes-key-read PROPERTIES SKIP_RETURN_CODE 77)
 
 add_test(
+	NAME ${PROJECT_NAME}-aes-import
+	COMMAND ${CMAKE_COMMAND} -E env
+			top_builddir=${CMAKE_BINARY_DIR}
+			top_srcdir=${CMAKE_SOURCE_DIR}
+			srcdir=${CMAKE_CURRENT_SOURCE_DIR}
+			builddir=${CMAKE_CURRENT_BINARY_DIR}
+			bash ${CMAKE_CURRENT_SOURCE_DIR}/aes-import-key-test.sh
+)
+
+add_test(
 	NAME ${PROJECT_NAME}-ed25519
 	COMMAND ${CMAKE_COMMAND} -E env
 			top_builddir=${CMAKE_BINARY_DIR}
