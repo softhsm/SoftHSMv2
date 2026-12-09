@@ -32,6 +32,10 @@ libsofthsm_crypto_la_SOURCES =	AESKey.cpp \
 				GOSTPrivateKey.cpp \
 				HashAlgorithm.cpp \
 				MacAlgorithm.cpp \
+				MontgomeryParameters.cpp \
+				MontgomeryPrivateKey.cpp \
+				MontgomeryPublicKey.cpp \
+				MontgomeryUtil.cpp \
 				MLDSAMechanismParam.cpp \
 				MLDSAParameters.cpp \
 				MLDSAPrivateKey.cpp \
@@ -87,6 +91,10 @@ libsofthsm_crypto_la_SOURCES +=	OSSLAES.cpp \
 				OSSLEDKeyPair.cpp \
 				OSSLEDPrivateKey.cpp \
 				OSSLEDPublicKey.cpp \
+				OSSLMontgomeryKeyPair.cpp \
+				OSSLMontgomeryPrivateKey.cpp \
+				OSSLMontgomeryPublicKey.cpp \
+				OSSLMontgomery.cpp \
 				OSSLEVPHashAlgorithm.cpp \
 				OSSLEVPSymmetricAlgorithm.cpp \
 				OSSLCMAC.cpp \
@@ -209,6 +217,10 @@ libsofthsm_crypto_la_SOURCES +=	BotanAES.cpp \
 				BotanEDKeyPair.cpp \
 				BotanEDPrivateKey.cpp \
 				BotanEDPublicKey.cpp \
+				BotanMontgomeryKeyPair.cpp \
+				BotanMontgomeryPrivateKey.cpp \
+				BotanMontgomeryPublicKey.cpp \
+				BotanMontgomery.cpp \
 				BotanGOST.cpp \
 				BotanGOSTKeyPair.cpp \
 				BotanGOSTPrivateKey.cpp \

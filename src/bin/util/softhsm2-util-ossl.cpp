@@ -143,6 +143,7 @@ int crypto_import_key_pair
 #endif
 #ifdef WITH_EDDSA
 	EVP_PKEY* eddsa = NULL;
+	EVP_PKEY* montgomery = NULL;
 #endif
 #ifdef WITH_ML_DSA
 	EVP_PKEY* mldsa = NULL;
@@ -177,12 +178,15 @@ int crypto_import_key_pair
 				break;
 	#endif
 	#ifdef WITH_EDDSA
-			case NID_X25519:
 			case NID_ED25519:
-			case NID_X448:
 			case NID_ED448:
 				EVP_PKEY_up_ref(pkey);
 				eddsa = pkey;
+				break;
+			case NID_X25519:
+			case NID_X448:
+				EVP_PKEY_up_ref(pkey);
+				montgomery = pkey;
 				break;
 	#endif
 			default:
@@ -256,6 +260,11 @@ int crypto_import_key_pair
 	{
 		result = crypto_save_eddsa(hSession, label, objID, objIDLen, noPublicKey, eddsa);
 		EVP_PKEY_free(eddsa);
+	}
+	else if (montgomery)
+	{
+		result = crypto_save_montgomery(hSession, label, objID, objIDLen, noPublicKey, montgomery);
+		EVP_PKEY_free(montgomery);
 	}
 #endif
 #ifdef WITH_ML_DSA
@@ -1115,14 +1124,9 @@ eddsa_key_material_t* crypto_malloc_eddsa(EVP_PKEY* pkey)
 	keyMat->derOID = (CK_VOID_PTR)malloc(keyMat->sizeOID);
 
 	switch (nid) {
-	case NID_X25519:
 	case NID_ED25519:
 		keyMat->sizeK = X25519_KEYLEN;
 		keyMat->sizeA = X25519_KEYLEN;
-		break;
-	case NID_X448:
-		keyMat->sizeK = X448_KEYLEN;
-		keyMat->sizeA = X448_KEYLEN;
 		break;
 	case NID_ED448:
 		keyMat->sizeK = ED448_KEYLEN;
@@ -1177,6 +1181,153 @@ eddsa_key_material_t* crypto_malloc_eddsa(EVP_PKEY* pkey)
 
 // Free the memory of the key
 void crypto_free_eddsa(eddsa_key_material_t* keyMat)
+{
+	if (keyMat == NULL) return;
+	if (keyMat->derOID) free(keyMat->derOID);
+	if (keyMat->bigK) free(keyMat->bigK);
+	if (keyMat->bigA) free(keyMat->bigA);
+	free(keyMat);
+}
+
+// Save the X25519/X448 key data in PKCS#11
+int crypto_save_montgomery
+(
+	CK_SESSION_HANDLE hSession,
+	char* label,
+	char* objID,
+	size_t objIDLen,
+	int noPublicKey,
+	EVP_PKEY* pkey
+)
+{
+	montgomery_key_material_t* keyMat = crypto_malloc_montgomery(pkey);
+	if (keyMat == NULL)
+	{
+		fprintf(stderr, "ERROR: Could not convert the key material to binary information.\n");
+		return 1;
+	}
+
+	// Key agreement keys: the private key derives, neither key signs or verifies
+	CK_OBJECT_CLASS pubClass = CKO_PUBLIC_KEY, privClass = CKO_PRIVATE_KEY;
+	CK_KEY_TYPE keyType = CKK_EC_MONTGOMERY;
+	CK_BBOOL ckTrue = CK_TRUE, ckFalse = CK_FALSE, ckToken = CK_TRUE;
+	if (noPublicKey)
+	{
+		ckToken = CK_FALSE;
+	}
+	CK_ATTRIBUTE pubTemplate[] = {
+		{ CKA_CLASS,          &pubClass,         sizeof(pubClass) },
+		{ CKA_KEY_TYPE,       &keyType,          sizeof(keyType) },
+		{ CKA_LABEL,          label,             strlen(label) },
+		{ CKA_ID,             objID,             objIDLen },
+		{ CKA_TOKEN,          &ckToken,          sizeof(ckToken) },
+		{ CKA_VERIFY,         &ckFalse,          sizeof(ckFalse) },
+		{ CKA_ENCRYPT,        &ckFalse,          sizeof(ckFalse) },
+		{ CKA_WRAP,           &ckFalse,          sizeof(ckFalse) },
+		{ CKA_EC_PARAMS,      keyMat->derOID,    keyMat->sizeOID },
+		{ CKA_EC_POINT,       keyMat->bigA,      keyMat->sizeA },
+	};
+	CK_ATTRIBUTE privTemplate[] = {
+		{ CKA_CLASS,          &privClass,        sizeof(privClass) },
+		{ CKA_KEY_TYPE,       &keyType,          sizeof(keyType) },
+		{ CKA_LABEL,          label,             strlen(label) },
+		{ CKA_ID,             objID,             objIDLen },
+		{ CKA_SIGN,           &ckFalse,          sizeof(ckFalse) },
+		{ CKA_DERIVE,         &ckTrue,           sizeof(ckTrue) },
+		{ CKA_DECRYPT,        &ckFalse,          sizeof(ckFalse) },
+		{ CKA_UNWRAP,         &ckFalse,          sizeof(ckFalse) },
+		{ CKA_SENSITIVE,      &ckTrue,           sizeof(ckTrue) },
+		{ CKA_TOKEN,          &ckTrue,           sizeof(ckTrue) },
+		{ CKA_PRIVATE,        &ckTrue,           sizeof(ckTrue) },
+		{ CKA_EXTRACTABLE,    &ckFalse,          sizeof(ckFalse) },
+		{ CKA_EC_PARAMS,      keyMat->derOID,    keyMat->sizeOID },
+		{ CKA_VALUE,          keyMat->bigK,      keyMat->sizeK }
+	};
+
+	CK_OBJECT_HANDLE hKey1, hKey2;
+	CK_RV rv = p11->C_CreateObject(hSession, privTemplate, sizeof(privTemplate)/sizeof(CK_ATTRIBUTE), &hKey1);
+	if (rv != CKR_OK)
+	{
+		fprintf(stderr, "ERROR: Could not save the private key in the token. "
+				"Maybe the algorithm is not supported.\n");
+		crypto_free_montgomery(keyMat);
+		return 1;
+	}
+
+	rv = p11->C_CreateObject(hSession, pubTemplate, sizeof(pubTemplate)/sizeof(CK_ATTRIBUTE), &hKey2);
+	crypto_free_montgomery(keyMat);
+
+	if (rv != CKR_OK)
+	{
+		p11->C_DestroyObject(hSession, hKey1);
+		fprintf(stderr, "ERROR: Could not save the public key in the token.\n");
+		return 1;
+	}
+
+	printf("The X25519/X448 key pair with label=%s has been imported.\n", label);
+
+	return 0;
+}
+
+// Convert the OpenSSL X25519/X448 key to binary
+montgomery_key_material_t* crypto_malloc_montgomery(EVP_PKEY* pkey)
+{
+	if (pkey == NULL)
+	{
+		return NULL;
+	}
+
+	int nid = EVP_PKEY_id(pkey);
+	size_t keyLen;
+	switch (nid) {
+	case NID_X25519:
+		keyLen = X25519_KEYLEN;
+		break;
+	case NID_X448:
+		keyLen = X448_KEYLEN;
+		break;
+	default:
+		return NULL;
+	}
+
+	montgomery_key_material_t* keyMat = (montgomery_key_material_t*)calloc(1, sizeof(montgomery_key_material_t));
+	if (keyMat == NULL)
+	{
+		return NULL;
+	}
+
+	keyMat->sizeOID = i2d_ASN1_OBJECT(OBJ_nid2obj(nid), NULL);
+	keyMat->sizeK = keyLen;
+	keyMat->sizeA = keyLen;
+	keyMat->derOID = (CK_VOID_PTR)malloc(keyMat->sizeOID);
+	keyMat->bigK = (CK_VOID_PTR)malloc(keyMat->sizeK);
+	keyMat->bigA = (CK_VOID_PTR)malloc(keyMat->sizeA);
+	if (!keyMat->derOID || !keyMat->bigK || !keyMat->bigA)
+	{
+		crypto_free_montgomery(keyMat);
+		return NULL;
+	}
+
+	unsigned char *p = (unsigned char*) keyMat->derOID;
+	size_t len = keyLen;
+	if (i2d_ASN1_OBJECT(OBJ_nid2obj(nid), &p) <= 0 ||
+	    EVP_PKEY_get_raw_public_key(pkey, (unsigned char*) keyMat->bigA, &len) != 1 || len != keyLen)
+	{
+		crypto_free_montgomery(keyMat);
+		return NULL;
+	}
+	len = keyLen;
+	if (EVP_PKEY_get_raw_private_key(pkey, (unsigned char*) keyMat->bigK, &len) != 1 || len != keyLen)
+	{
+		crypto_free_montgomery(keyMat);
+		return NULL;
+	}
+
+	return keyMat;
+}
+
+// Free the memory of the key
+void crypto_free_montgomery(montgomery_key_material_t* keyMat)
 {
 	if (keyMat == NULL) return;
 	if (keyMat->derOID) free(keyMat->derOID);

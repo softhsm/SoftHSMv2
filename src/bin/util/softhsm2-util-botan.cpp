@@ -195,11 +195,11 @@ int crypto_import_key_pair
 #ifdef WITH_EDDSA
 	else if (x25519)
 	{
-		result = crypto_save_eddsa(hSession, label, objID, objIDLen, noPublicKey, x25519, 0);
+		result = crypto_save_montgomery(hSession, label, objID, objIDLen, noPublicKey, x25519);
 	}
 	else if (ed25519)
 	{
-		result = crypto_save_eddsa(hSession, label, objID, objIDLen, noPublicKey, 0, ed25519);
+		result = crypto_save_eddsa(hSession, label, objID, objIDLen, noPublicKey, ed25519);
 	}
 #endif
 	else
@@ -754,11 +754,10 @@ int crypto_save_eddsa
 	char* objID,
 	size_t objIDLen,
 	int noPublicKey,
-	Botan::Curve25519_PrivateKey* x25519,
 	Botan::Ed25519_PrivateKey* ed25519
 )
 {
-	eddsa_key_material_t* keyMat = crypto_malloc_eddsa(x25519, ed25519);
+	eddsa_key_material_t* keyMat = crypto_malloc_eddsa(ed25519);
 	if (keyMat == NULL)
 	{
 		fprintf(stderr, "ERROR: Could not convert the key material to binary information.\n");
@@ -828,11 +827,10 @@ int crypto_save_eddsa
 // Convert the OpenSSL key to binary
 eddsa_key_material_t* crypto_malloc_eddsa
 (
-	Botan::Curve25519_PrivateKey* x25519,
 	Botan::Ed25519_PrivateKey* ed25519
  )
 {
-	if ((x25519 == NULL) && (ed25519 == NULL))
+	if (ed25519 == NULL)
 	{
 		return NULL;
 	}
@@ -843,9 +841,7 @@ eddsa_key_material_t* crypto_malloc_eddsa
 		return NULL;
 	}
 
-	Botan::OID oid;
-	if (x25519) oid = Botan::OIDS::lookup("Curve25519");
-	if (ed25519) oid = Botan::OIDS::lookup("Ed25519");
+	Botan::OID oid = Botan::OIDS::lookup("Ed25519");
 	if (oid.empty())
 	{
 		crypto_free_eddsa(keyMat);
@@ -858,19 +854,12 @@ eddsa_key_material_t* crypto_malloc_eddsa
 	keyMat->sizeOID = derOID.size();
 	keyMat->derOID = (CK_VOID_PTR)malloc(keyMat->sizeOID);
 
-	std::vector<Botan::byte> pub;
-	if (x25519) pub = x25519->public_value();
-	if (ed25519) pub = ed25519->get_public_key();
+	std::vector<Botan::byte> pub = ed25519->get_public_key();
 	keyMat->sizeA = pub.size();
 	keyMat->bigA = (CK_VOID_PTR)malloc(keyMat->sizeA);
 
-	Botan::secure_vector<Botan::byte> priv;
-	if (x25519) priv = x25519->get_x();
-	if (ed25519)
-	{
-		priv = ed25519->get_private_key();
-		priv.resize(32);
-	}
+	Botan::secure_vector<Botan::byte> priv = ed25519->get_private_key();
+	priv.resize(32);
 	keyMat->sizeK = priv.size();
 	keyMat->bigK = (CK_VOID_PTR)malloc(keyMat->sizeK);
 
@@ -889,6 +878,144 @@ eddsa_key_material_t* crypto_malloc_eddsa
 
 // Free the memory of the key
 void crypto_free_eddsa(eddsa_key_material_t* keyMat)
+{
+	if (keyMat == NULL) return;
+	if (keyMat->derOID) free(keyMat->derOID);
+	if (keyMat->bigK) free(keyMat->bigK);
+	if (keyMat->bigA) free(keyMat->bigA);
+	free(keyMat);
+}
+
+// Save the X25519 key data in PKCS#11
+int crypto_save_montgomery
+(
+	CK_SESSION_HANDLE hSession,
+	char* label,
+	char* objID,
+	size_t objIDLen,
+	int noPublicKey,
+	Botan::Curve25519_PrivateKey* x25519
+)
+{
+	montgomery_key_material_t* keyMat = crypto_malloc_montgomery(x25519);
+	if (keyMat == NULL)
+	{
+		fprintf(stderr, "ERROR: Could not convert the key material to binary information.\n");
+		return 1;
+	}
+
+	// Key agreement keys: the private key derives, neither key signs or verifies
+	CK_OBJECT_CLASS pubClass = CKO_PUBLIC_KEY, privClass = CKO_PRIVATE_KEY;
+	CK_KEY_TYPE keyType = CKK_EC_MONTGOMERY;
+	CK_BBOOL ckTrue = CK_TRUE, ckFalse = CK_FALSE, ckToken = CK_TRUE;
+	if (noPublicKey)
+	{
+		ckToken = CK_FALSE;
+	}
+	CK_ATTRIBUTE pubTemplate[] = {
+		{ CKA_CLASS,          &pubClass,         sizeof(pubClass) },
+		{ CKA_KEY_TYPE,       &keyType,          sizeof(keyType) },
+		{ CKA_LABEL,          label,             strlen(label) },
+		{ CKA_ID,             objID,             objIDLen },
+		{ CKA_TOKEN,          &ckToken,          sizeof(ckToken) },
+		{ CKA_VERIFY,         &ckFalse,          sizeof(ckFalse) },
+		{ CKA_ENCRYPT,        &ckFalse,          sizeof(ckFalse) },
+		{ CKA_WRAP,           &ckFalse,          sizeof(ckFalse) },
+		{ CKA_EC_PARAMS,      keyMat->derOID,    keyMat->sizeOID },
+		{ CKA_EC_POINT,       keyMat->bigA,      keyMat->sizeA },
+	};
+	CK_ATTRIBUTE privTemplate[] = {
+		{ CKA_CLASS,          &privClass,        sizeof(privClass) },
+		{ CKA_KEY_TYPE,       &keyType,          sizeof(keyType) },
+		{ CKA_LABEL,          label,             strlen(label) },
+		{ CKA_ID,             objID,             objIDLen },
+		{ CKA_SIGN,           &ckFalse,          sizeof(ckFalse) },
+		{ CKA_DERIVE,         &ckTrue,           sizeof(ckTrue) },
+		{ CKA_DECRYPT,        &ckFalse,          sizeof(ckFalse) },
+		{ CKA_UNWRAP,         &ckFalse,          sizeof(ckFalse) },
+		{ CKA_SENSITIVE,      &ckTrue,           sizeof(ckTrue) },
+		{ CKA_TOKEN,          &ckTrue,           sizeof(ckTrue) },
+		{ CKA_PRIVATE,        &ckTrue,           sizeof(ckTrue) },
+		{ CKA_EXTRACTABLE,    &ckFalse,          sizeof(ckFalse) },
+		{ CKA_EC_PARAMS,      keyMat->derOID,    keyMat->sizeOID },
+		{ CKA_VALUE,          keyMat->bigK,      keyMat->sizeK }
+	};
+
+	CK_OBJECT_HANDLE hKey1, hKey2;
+	CK_RV rv = p11->C_CreateObject(hSession, privTemplate, sizeof(privTemplate)/sizeof(CK_ATTRIBUTE), &hKey1);
+	if (rv != CKR_OK)
+	{
+		fprintf(stderr, "ERROR: Could not save the private key in the token. "
+				"Maybe the algorithm is not supported.\n");
+		crypto_free_montgomery(keyMat);
+		return 1;
+	}
+
+	rv = p11->C_CreateObject(hSession, pubTemplate, sizeof(pubTemplate)/sizeof(CK_ATTRIBUTE), &hKey2);
+	crypto_free_montgomery(keyMat);
+
+	if (rv != CKR_OK)
+	{
+		p11->C_DestroyObject(hSession, hKey1);
+		fprintf(stderr, "ERROR: Could not save the public key in the token.\n");
+		return 1;
+	}
+
+	printf("The key pair has been imported.\n");
+
+	return 0;
+}
+
+// Convert the Botan X25519 key to binary
+montgomery_key_material_t* crypto_malloc_montgomery(Botan::Curve25519_PrivateKey* x25519)
+{
+	if (x25519 == NULL)
+	{
+		return NULL;
+	}
+
+	montgomery_key_material_t* keyMat = (montgomery_key_material_t*)calloc(1, sizeof(montgomery_key_material_t));
+	if (keyMat == NULL)
+	{
+		return NULL;
+	}
+
+	Botan::OID oid = Botan::OIDS::lookup("Curve25519");
+	if (oid.empty())
+	{
+		crypto_free_montgomery(keyMat);
+		return NULL;
+	}
+
+	Botan::secure_vector<Botan::byte> derOID;
+	derOID = Botan::DER_Encoder().encode(oid).get_contents();
+
+	keyMat->sizeOID = derOID.size();
+	keyMat->derOID = (CK_VOID_PTR)malloc(keyMat->sizeOID);
+
+	std::vector<Botan::byte> pub = x25519->public_value();
+	keyMat->sizeA = pub.size();
+	keyMat->bigA = (CK_VOID_PTR)malloc(keyMat->sizeA);
+
+	Botan::secure_vector<Botan::byte> priv = x25519->get_x();
+	keyMat->sizeK = priv.size();
+	keyMat->bigK = (CK_VOID_PTR)malloc(keyMat->sizeK);
+
+	if (!keyMat->derOID || !keyMat->bigK || !keyMat->bigA)
+	{
+		crypto_free_montgomery(keyMat);
+		return NULL;
+	}
+
+	memcpy(keyMat->derOID, derOID.data(), keyMat->sizeOID);
+	memcpy(keyMat->bigA, pub.data(), keyMat->sizeA);
+	memcpy(keyMat->bigK, priv.data(), keyMat->sizeK);
+
+	return keyMat;
+}
+
+// Free the memory of the key
+void crypto_free_montgomery(montgomery_key_material_t* keyMat)
 {
 	if (keyMat == NULL) return;
 	if (keyMat->derOID) free(keyMat->derOID);

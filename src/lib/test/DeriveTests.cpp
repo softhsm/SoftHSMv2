@@ -929,6 +929,52 @@ void DeriveTests::testMontgomeryDeriveKnownAnswer(const char* alg)
 	CPPUNIT_ASSERT(deriveSecret(hSession, hPrk, getAttr(hSession, hPuk, CKA_EC_POINT)) == expected);
 }
 
+// Older versions stored X25519/X448 keys as CKK_EC_EDWARDS objects, such keys must keep deriving.
+void DeriveTests::testLegacyEdwardsDerive(const char* alg)
+{
+#ifdef WITH_BOTAN
+	if (strcmp(alg, "X448") == 0)
+		return;
+#endif
+	std::vector<CK_BYTE> priv, peer, expected;
+	if (strcmp(alg, "X25519") == 0)
+	{
+		priv = fromHex("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a");
+		peer = fromHex("de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f");
+		expected = fromHex("4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742");
+	}
+	else
+	{
+		priv = fromHex("9a8f4925d1519f5775cf46b04b5800d4ee9ee8bae8bc5565d498c28dd9c9baf574a9419744897391006382a6f127ab1d9ac2d8c0a598726b");
+		peer = fromHex("3eb7a829b0cd20f5bcfc0b599b6feccf6da4627107bdb0d4f345b43027d8b972fc3e34fb4232a13ca706dcb57aec3dae07bdc1c67bf33609");
+		expected = fromHex("07fff4181ac6cc95ec1c16a94a0f74d12da232ce40a77552281d282bb60c0b56fd2464c335543936521c24403085d59a449a5037514a879d");
+	}
+
+	CK_SESSION_HANDLE hSession = openMontgomerySession();
+	std::vector<CK_BYTE> oid = montgomeryOid(alg);
+
+	CK_OBJECT_CLASS privClass = CKO_PRIVATE_KEY;
+	CK_KEY_TYPE keyType = CKK_EC_EDWARDS;
+	CK_BBOOL bFalse = CK_FALSE;
+	CK_BBOOL bTrue = CK_TRUE;
+	CK_ATTRIBUTE privAttribs[] = {
+		{ CKA_CLASS, &privClass, sizeof(privClass) },
+		{ CKA_KEY_TYPE, &keyType, sizeof(keyType) },
+		{ CKA_TOKEN, &bFalse, sizeof(bFalse) },
+		{ CKA_PRIVATE, &bTrue, sizeof(bTrue) },
+		{ CKA_DERIVE, &bTrue, sizeof(bTrue) },
+		{ CKA_SENSITIVE, &bTrue, sizeof(bTrue) },
+		{ CKA_EC_PARAMS, &oid[0], oid.size() },
+		{ CKA_VALUE, &priv[0], priv.size() }
+	};
+	CK_OBJECT_HANDLE hPrk = CK_INVALID_HANDLE;
+	CK_RV rv = CRYPTOKI_F_PTR( C_CreateObject(hSession, privAttribs, sizeof(privAttribs)/sizeof(CK_ATTRIBUTE), &hPrk) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	CPPUNIT_ASSERT(getUlongAttr(getAttr(hSession, hPrk, CKA_KEY_TYPE)) == CKK_EC_EDWARDS);
+
+	CPPUNIT_ASSERT(deriveSecret(hSession, hPrk, peer) == expected);
+}
+
 void DeriveTests::testMontgomeryUnsupportedUses(const char* alg)
 {
 #ifdef WITH_BOTAN

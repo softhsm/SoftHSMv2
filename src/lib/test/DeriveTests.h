@@ -52,6 +52,7 @@ class DeriveTests : public TestsBase
 	CPPUNIT_TEST_PARAMETERIZED(testMontgomeryCurveChecks, {"X25519", "X448"});
 	CPPUNIT_TEST_PARAMETERIZED(testMontgomeryTokenPersistence, {"X25519", "X448"});
 	CPPUNIT_TEST_PARAMETERIZED(testMontgomeryWrapUnwrap, {"X25519", "X448"});
+	CPPUNIT_TEST_PARAMETERIZED(testLegacyEdwardsDerive, {"X25519", "X448"});
 #endif
 	CPPUNIT_TEST(testSymDerive);
 	CPPUNIT_TEST(testMiscDerivations);
@@ -71,6 +72,7 @@ public:
 	void testMontgomeryCurveChecks(const char* alg);
 	void testMontgomeryTokenPersistence(const char* alg);
 	void testMontgomeryWrapUnwrap(const char* alg);
+	void testLegacyEdwardsDerive(const char* alg);
 #endif
 	void testSymDerive();
     void testMiscDerivations();

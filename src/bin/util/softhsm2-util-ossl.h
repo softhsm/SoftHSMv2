@@ -150,6 +150,23 @@ typedef struct eddsa_key_material_t {
 		bigA = NULL_PTR;
 	}
 } eddsa_key_material_t;
+
+typedef struct montgomery_key_material_t {
+	CK_ULONG sizeOID;
+	CK_ULONG sizeK;
+	CK_ULONG sizeA;
+	CK_VOID_PTR derOID;
+	CK_VOID_PTR bigK;
+	CK_VOID_PTR bigA;
+	montgomery_key_material_t() {
+		sizeOID = 0;
+		sizeK = 0;
+		sizeA = 0;
+		derOID = NULL_PTR;
+		bigK = NULL_PTR;
+		bigA = NULL_PTR;
+	}
+} montgomery_key_material_t;
 #endif
 
 #ifdef WITH_ML_DSA
@@ -242,6 +259,11 @@ void crypto_free_ecdsa(ecdsa_key_material_t* keyMat);
 int crypto_save_eddsa(CK_SESSION_HANDLE hSession, char* label, char* objID, size_t objIDLen, int noPublicKey, EVP_PKEY* eddsa);
 eddsa_key_material_t* crypto_malloc_eddsa(EVP_PKEY* eddsa);
 void crypto_free_eddsa(eddsa_key_material_t* keyMat);
+
+// X25519 and X448
+int crypto_save_montgomery(CK_SESSION_HANDLE hSession, char* label, char* objID, size_t objIDLen, int noPublicKey, EVP_PKEY* montgomery);
+montgomery_key_material_t* crypto_malloc_montgomery(EVP_PKEY* montgomery);
+void crypto_free_montgomery(montgomery_key_material_t* keyMat);
 #endif
 
 #ifdef WITH_ML_DSA
