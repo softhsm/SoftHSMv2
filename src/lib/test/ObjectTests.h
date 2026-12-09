@@ -54,6 +54,7 @@ class ObjectTests : public TestsBase
 	CPPUNIT_TEST(testSetAttributeValue);
 	CPPUNIT_TEST(testFindObjects);
 	CPPUNIT_TEST(testEmptyTemplate);
+	CPPUNIT_TEST(testFindSensitiveAttributes);
 	CPPUNIT_TEST(testGenerateKeys);
 	CPPUNIT_TEST(testCreateCertificates);
 	CPPUNIT_TEST(testDefaultDataAttributes);
@@ -84,6 +85,7 @@ public:
 	void testSetAttributeValue();
 	void testFindObjects();
 	void testEmptyTemplate();
+	void testFindSensitiveAttributes();
 	void testGenerateKeys();
 	void testCreateCertificates();
 	void testDefaultDataAttributes();
@@ -100,6 +102,7 @@ public:
 	void testCreateSecretKey();
 
 protected:
+	bool findReturns(CK_SESSION_HANDLE hSession, CK_ATTRIBUTE_PTR pTemplate, CK_ULONG ulCount, CK_OBJECT_HANDLE hObject);
 	void checkCommonObjectAttributes
 	(	CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hObject,
 		CK_OBJECT_CLASS objectClass
