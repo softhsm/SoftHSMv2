@@ -29,6 +29,7 @@ class SLHDSATests : public CppUnit::TestFixture
 	CPPUNIT_TEST(testPKCS8);
 	CPPUNIT_TEST(testSigningVerifying);
 	CPPUNIT_TEST(testKnownAnswers);
+	CPPUNIT_TEST(testPreHashKnownAnswers);
 	CPPUNIT_TEST(testSigningVerifyingBadData);
 
 	CPPUNIT_TEST(testSigningVerifyingHedgeAndContext);
@@ -49,6 +50,7 @@ public:
 	void testPKCS8();
 	void testSigningVerifying();
 	void testKnownAnswers();
+	void testPreHashKnownAnswers();
 	void testSigningVerifyingBadData();
 
 	void testSigningVerifyingHedgeAndContext();

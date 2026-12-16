@@ -333,6 +333,39 @@ void SLHDSATests::testKnownAnswers()
 	}
 }
 
+/** Match independent NIST signatures, which also checks the pre-hash OIDs. */
+void SLHDSATests::testPreHashKnownAnswers()
+{
+	for (const HashSLHDSAKnownAnswer& vector : hashSlhdsaKnownAnswers)
+	{
+		OSSLSLHDSAPrivateKey privateKey;
+		OSSLSLHDSAPublicKey publicKey;
+		privateKey.setParameterSet(vector.parameterSet);
+		privateKey.setValue(ByteString(vector.privateKey));
+		publicKey.setParameterSet(vector.parameterSet);
+		publicKey.setValue(ByteString(vector.publicKey));
+
+		HashAlgorithm* hash = CryptoFactory::i()->getHashAlgorithm(vector.preHashAlgorithm);
+		CPPUNIT_ASSERT(hash != NULL);
+		ByteString digest;
+		CPPUNIT_ASSERT(hash->hashInit());
+		CPPUNIT_ASSERT(hash->hashUpdate(ByteString(vector.message)));
+		CPPUNIT_ASSERT(hash->hashFinal(digest));
+		CryptoFactory::i()->recycleHashAlgorithm(hash);
+
+		SLHDSAMechanismParam parameters = getPreHashParam(Hedge::DETERMINISTIC_REQUIRED,
+			vector.preHashMechanism, ByteString(vector.context));
+		CPPUNIT_ASSERT_EQUAL(parameters.hashDigestLen, digest.size());
+
+		ByteString expected(vector.signature), actual;
+		CPPUNIT_ASSERT(slhdsa->sign(&privateKey, digest, actual, AsymMech::SLHDSA, &parameters));
+		CPPUNIT_ASSERT(actual == expected);
+		CPPUNIT_ASSERT(slhdsa->verify(&publicKey, digest, expected, AsymMech::SLHDSA, &parameters));
+		parameters.additionalContext[0] ^= 1;
+		CPPUNIT_ASSERT(!slhdsa->verify(&publicKey, digest, expected, AsymMech::SLHDSA, &parameters));
+	}
+}
+
 /** Sign and verify random data for every supported SLH-DSA parameter set. For HashSLH-DSA, every pre-hash function is tested with one fast parameter set. */
 void SLHDSATests::testSigningVerifying()
 {
