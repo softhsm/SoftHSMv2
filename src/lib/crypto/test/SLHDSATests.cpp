@@ -43,6 +43,12 @@ static const std::vector<unsigned long> allParameterSets =
 	CKP_SLH_DSA_SHA2_128S, CKP_SLH_DSA_SHAKE_128S, CKP_SLH_DSA_SHA2_128F, CKP_SLH_DSA_SHAKE_128F, CKP_SLH_DSA_SHA2_192S, CKP_SLH_DSA_SHAKE_192S, CKP_SLH_DSA_SHA2_192F, CKP_SLH_DSA_SHAKE_192F, CKP_SLH_DSA_SHA2_256S, CKP_SLH_DSA_SHAKE_256S, CKP_SLH_DSA_SHA2_256F, CKP_SLH_DSA_SHAKE_256F
 };
 
+// Pre-hash functions that PKCS#11 supports for HashSLH-DSA.
+static const std::vector<CK_MECHANISM_TYPE> allPreHashFunctions =
+{
+	CKM_SHA256, CKM_SHA384, CKM_SHA512, CKM_SHA224, CKM_SHA512_224, CKM_SHA512_256, CKM_SHA3_224, CKM_SHA3_256, CKM_SHA3_384, CKM_SHA3_512
+};
+
 /** Generate an SLH-DSA key pair for the given parameter set. */
 static AsymmetricKeyPair* generateKeyPair(AsymmetricAlgorithm* slhdsa, unsigned long parameterSet)
 {
@@ -64,6 +70,27 @@ static ByteString getRandomData(size_t length)
 	return data;
 }
 
+/** Build the given HashSLH-DSA parameters for testing */
+static SLHDSAMechanismParam getPreHashParam(Hedge::Type hedgeType, CK_MECHANISM_TYPE hashFunction,
+	const ByteString& context = ByteString())
+{
+	SLHDSAMechanismParam params(hedgeType, context);
+	CPPUNIT_ASSERT_EQUAL((CK_RV) CKR_OK,
+		SLHDSAUtil::setHashOid(hashFunction, &params.hashOid, &params.hashDigestLen));
+	return params;
+}
+
+/** Generate data to sign with for an SLH-DSA test case */
+static ByteString getDataToSign(const SLHDSAMechanismParam* params)
+{
+	// For HashSLH-DSA, the digest to sign is of the pre-hash function's length.
+	if (params != NULL && params->hashOid.size() > 0)
+	{
+		return getRandomData(params->hashDigestLen);
+	}
+	return getRandomData(567);
+}
+
 /** Construct a string representation of the SLH-DSA parameters used by a test, for use in assertions. */
 static std::string getTestCaseName(const SLHDSAMechanismParam* params)
 {
@@ -74,6 +101,10 @@ static std::string getTestCaseName(const SLHDSAMechanismParam* params)
 	static const char* const hedgeNames[] = { "HEDGE_PREFERRED", "HEDGE_REQUIRED", "DETERMINISTIC_REQUIRED" };
 	std::string description = std::string(hedgeNames[params->hedgeType]) + ", " +
 		std::to_string(params->additionalContext.size()) + "-byte context";
+	if (params->hashOid.size() > 0)
+	{
+		description += ", pre-hash OID " + params->hashOid.hex_str();
+	}
 	return description;
 }
 
@@ -82,10 +113,31 @@ static void checkSignVerify(AsymmetricAlgorithm* slhdsa, AsymmetricKeyPair* kp, 
 	const std::string& keyName)
 {
 	const std::string message = keyName + ", " + getTestCaseName(params);
-	const ByteString data = getRandomData(567);
+	const ByteString data = getDataToSign(params);
 	ByteString sig;
 	CPPUNIT_ASSERT_MESSAGE(message, slhdsa->sign(kp->getPrivateKey(), data, sig, AsymMech::SLHDSA, params));
 	CPPUNIT_ASSERT_MESSAGE(message, slhdsa->verify(kp->getPublicKey(), data, sig, AsymMech::SLHDSA, params));
+}
+
+/** Check that a corrupted signature, or a valid signature over corrupted data, fails verification. */
+static void checkBadData(AsymmetricAlgorithm* slhdsa, const SLHDSAMechanismParam* params)
+{
+	AsymmetricKeyPair* kp = generateKeyPair(slhdsa, CKP_SLH_DSA_SHA2_128S);
+	const std::string message = getTestCaseName(params);
+	ByteString data = getDataToSign(params);
+	ByteString sig;
+	CPPUNIT_ASSERT_MESSAGE(message, slhdsa->sign(kp->getPrivateKey(), data, sig, AsymMech::SLHDSA, params));
+
+	// Corrupt the signature, so verification should fail.
+	sig[0] ^= 0xA5;
+	CPPUNIT_ASSERT_MESSAGE(message, !slhdsa->verify(kp->getPublicKey(), data, sig, AsymMech::SLHDSA, params));
+
+	// Restore the signature, and corrupt the data, so verification should fail.
+	sig[0] ^= 0xA5;
+	data[0] ^= 0xA5;
+	CPPUNIT_ASSERT_MESSAGE(message, !slhdsa->verify(kp->getPublicKey(), data, sig, AsymMech::SLHDSA, params));
+
+	slhdsa->recycleKeyPair(kp);
 }
 
 SLHDSATests::SLHDSATests() : slhdsa(NULL)
@@ -281,7 +333,7 @@ void SLHDSATests::testKnownAnswers()
 	}
 }
 
-/** Sign and verify random messages for every supported SLH-DSA parameter set. */
+/** Sign and verify random data for every supported SLH-DSA parameter set. For HashSLH-DSA, every pre-hash function is tested with one fast parameter set. */
 void SLHDSATests::testSigningVerifying()
 {
 	for (const unsigned long parameterSet : allParameterSets)
@@ -289,38 +341,57 @@ void SLHDSATests::testSigningVerifying()
 		AsymmetricKeyPair* kp = generateKeyPair(slhdsa, parameterSet);
 		const std::string keyName = OSSL::slhdsaParameterSet2Name(parameterSet);
 		checkSignVerify(slhdsa, kp, NULL, keyName);
+		// Test every pre-hash on just one fast set, since it only changes the encoded message.
+		const std::vector<CK_MECHANISM_TYPE> preHashFunctionsForTesting = parameterSet == CKP_SLH_DSA_SHA2_128F ?
+			allPreHashFunctions : std::vector<CK_MECHANISM_TYPE>{ CKM_SHA256 };
+		for (const CK_MECHANISM_TYPE hashFunction : preHashFunctionsForTesting)
+		{
+			const SLHDSAMechanismParam params = getPreHashParam(Hedge::HEDGE_PREFERRED, hashFunction);
+			checkSignVerify(slhdsa, kp, &params, keyName);
+		}
 		slhdsa->recycleKeyPair(kp);
 	}
 }
 
-
+/** Check corrupted signatures & messages fail verification, for both pure SLH-DSA and HashSLH-DSA. */
+void SLHDSATests::testSigningVerifyingBadData()
+{
+	checkBadData(slhdsa, NULL);
+	const SLHDSAMechanismParam params = getPreHashParam(Hedge::HEDGE_PREFERRED, CKM_SHA256);
+	checkBadData(slhdsa, &params);
+}
 
 /** Sign and verify with every hedge type and a mix of context lengths. Check that deterministic signatures repeat and contexts that are too long are rejected. */
 void SLHDSATests::testSigningVerifyingHedgeAndContext()
 {
 	AsymmetricKeyPair* kp = generateKeyPair(slhdsa, CKP_SLH_DSA_SHA2_128S);
 	const Hedge::Type hedgeTypes[] = { Hedge::HEDGE_PREFERRED, Hedge::HEDGE_REQUIRED, Hedge::DETERMINISTIC_REQUIRED };
-	const size_t contextLengths[] = { 0, 16, 256 };
-	for (const Hedge::Type hedgeType : hedgeTypes)
+	const size_t contextLengths[] = { 0, 16, 255, 256 };
+	for (const bool preHashed : { false, true })
 	{
-		for (const size_t contextLength : contextLengths)
+		for (const Hedge::Type hedgeType : hedgeTypes)
 		{
-			const SLHDSAMechanismParam params(hedgeType, getRandomData(contextLength));
-			const ByteString data = getRandomData(567);
-			const std::string message = getTestCaseName(&params);
-			ByteString sig;
-			if (contextLength > 255)
+			for (const size_t contextLength : contextLengths)
 			{
-				CPPUNIT_ASSERT_MESSAGE(message, !slhdsa->sign(kp->getPrivateKey(), data, sig, AsymMech::SLHDSA, &params));
-				continue;
-			}
-			CPPUNIT_ASSERT_MESSAGE(message, slhdsa->sign(kp->getPrivateKey(), data, sig, AsymMech::SLHDSA, &params));
-			CPPUNIT_ASSERT_MESSAGE(message, slhdsa->verify(kp->getPublicKey(), data, sig, AsymMech::SLHDSA, &params));
-			if (hedgeType == Hedge::DETERMINISTIC_REQUIRED)
-			{
-				ByteString second_sig;
-				CPPUNIT_ASSERT_MESSAGE(message, slhdsa->sign(kp->getPrivateKey(), data, second_sig, AsymMech::SLHDSA, &params));
-				CPPUNIT_ASSERT_MESSAGE(message, second_sig == sig);
+				const ByteString context = getRandomData(contextLength);
+				const SLHDSAMechanismParam params = preHashed ?
+					getPreHashParam(hedgeType, CKM_SHA256, context) : SLHDSAMechanismParam(hedgeType, context);
+				const ByteString data = getDataToSign(&params);
+				const std::string message = getTestCaseName(&params);
+				ByteString sig;
+				if (contextLength > 255)
+				{
+					CPPUNIT_ASSERT_MESSAGE(message, !slhdsa->sign(kp->getPrivateKey(), data, sig, AsymMech::SLHDSA, &params));
+					continue;
+				}
+				CPPUNIT_ASSERT_MESSAGE(message, slhdsa->sign(kp->getPrivateKey(), data, sig, AsymMech::SLHDSA, &params));
+				CPPUNIT_ASSERT_MESSAGE(message, slhdsa->verify(kp->getPublicKey(), data, sig, AsymMech::SLHDSA, &params));
+				if (hedgeType == Hedge::DETERMINISTIC_REQUIRED)
+				{
+					ByteString second_sig;
+					CPPUNIT_ASSERT_MESSAGE(message, slhdsa->sign(kp->getPrivateKey(), data, second_sig, AsymMech::SLHDSA, &params));
+					CPPUNIT_ASSERT_MESSAGE(message, second_sig == sig);
+				}
 			}
 		}
 	}
@@ -435,7 +506,7 @@ struct RestoreRandomMethod {
 }
 #endif
 
-/** Check deterministic fallback only for RNG failures under preferred hedging. */
+/** Check deterministic fallback only for RNG failures under preferred hedging, for both pure SLH-DSA and HashSLH-DSA. */
 void SLHDSATests::testHedgeRngFailure()
 {
 #ifndef OPENSSL_NO_DEPRECATED_3_0
@@ -443,17 +514,20 @@ void SLHDSATests::testHedgeRngFailure()
 	parameters.setParameterSet(CKP_SLH_DSA_SHA2_128F);
 	AsymmetricKeyPair* pair = NULL;
 	CPPUNIT_ASSERT(slhdsa->generateKeyPair(&pair, &parameters));
-	ByteString message("0102030405");
-	SLHDSAMechanismParam preferred;
-	preferred.hedgeType = Hedge::HEDGE_PREFERRED;
-	preferred.additionalContext = ByteString("aabbcc");
-	SLHDSAMechanismParam deterministic = preferred;
-	deterministic.hedgeType = Hedge::DETERMINISTIC_REQUIRED;
-	SLHDSAMechanismParam required = preferred;
-	required.hedgeType = Hedge::HEDGE_REQUIRED;
-	ByteString expected, actual;
-	CPPUNIT_ASSERT(slhdsa->sign(pair->getPrivateKey(), message, expected, AsymMech::SLHDSA, &deterministic));
+	const SLHDSAMechanismParam pure(Hedge::HEDGE_PREFERRED, ByteString("aabbcc"));
+	const SLHDSAMechanismParam preHash = getPreHashParam(Hedge::HEDGE_PREFERRED, CKM_SHA256, ByteString("aabbcc"));
+	for (const SLHDSAMechanismParam* params : { &pure, &preHash })
 	{
+		const ByteString message = getDataToSign(params);
+		SLHDSAMechanismParam preferred = *params;
+		preferred.hedgeType = Hedge::HEDGE_PREFERRED;
+		SLHDSAMechanismParam deterministic = preferred;
+		deterministic.hedgeType = Hedge::DETERMINISTIC_REQUIRED;
+		SLHDSAMechanismParam required = preferred;
+		required.hedgeType = Hedge::HEDGE_REQUIRED;
+		const std::string caseName = getTestCaseName(&preferred);
+		ByteString expected, actual;
+		CPPUNIT_ASSERT(slhdsa->sign(pair->getPrivateKey(), message, expected, AsymMech::SLHDSA, &deterministic));
 		RestoreRandomMethod restore;
 		RAND_METHOD failing = *restore.method;
 		failing.bytes = failSLHRandomBytes;
@@ -463,20 +537,65 @@ void SLHDSATests::testHedgeRngFailure()
 			rngFailureLibrary = library;
 			rngFailureReason = library == ERR_LIB_RAND ? RAND_R_ERROR_INSTANTIATING_DRBG : EVP_R_GENERATE_ERROR;
 			rngFailureCalls = 0;
-			CPPUNIT_ASSERT(slhdsa->sign(pair->getPrivateKey(), message, actual, AsymMech::SLHDSA, &preferred));
-			CPPUNIT_ASSERT(rngFailureCalls > 0);
-			CPPUNIT_ASSERT(actual == expected);
-			CPPUNIT_ASSERT(slhdsa->verify(pair->getPublicKey(), message, actual, AsymMech::SLHDSA, &preferred));
-			CPPUNIT_ASSERT(!slhdsa->sign(pair->getPrivateKey(), message, actual, AsymMech::SLHDSA, &required));
-			CPPUNIT_ASSERT(slhdsa->sign(pair->getPrivateKey(), message, actual, AsymMech::SLHDSA, NULL));
-			CPPUNIT_ASSERT(slhdsa->verify(pair->getPublicKey(), message, actual, AsymMech::SLHDSA, NULL));
+			const std::string libraryCaseName = caseName + ", " + (library == ERR_LIB_RAND ? "ERR_LIB_RAND" : "ERR_LIB_EVP");
+			CPPUNIT_ASSERT_MESSAGE(libraryCaseName, slhdsa->sign(pair->getPrivateKey(), message, actual, AsymMech::SLHDSA, &preferred));
+			CPPUNIT_ASSERT_MESSAGE(libraryCaseName, rngFailureCalls > 0);
+			CPPUNIT_ASSERT_MESSAGE(libraryCaseName, actual == expected);
+			CPPUNIT_ASSERT_MESSAGE(libraryCaseName, slhdsa->verify(pair->getPublicKey(), message, actual, AsymMech::SLHDSA, &preferred));
+			CPPUNIT_ASSERT_MESSAGE(libraryCaseName, !slhdsa->sign(pair->getPrivateKey(), message, actual, AsymMech::SLHDSA, &required));
+			// Signing without parameters is pure SLH-DSA with preferred hedging.
+			if (preferred.hashOid.size() == 0)
+			{
+				CPPUNIT_ASSERT_MESSAGE(libraryCaseName, slhdsa->sign(pair->getPrivateKey(), message, actual, AsymMech::SLHDSA, NULL));
+				CPPUNIT_ASSERT_MESSAGE(libraryCaseName, slhdsa->verify(pair->getPublicKey(), message, actual, AsymMech::SLHDSA, NULL));
+			}
 		}
 		// Unrelated provider errors must keep following the signing error path.
 		rngFailureLibrary = ERR_LIB_EVP;
 		rngFailureReason = EVP_R_INVALID_OPERATION;
-		CPPUNIT_ASSERT(!slhdsa->sign(pair->getPrivateKey(), message, actual, AsymMech::SLHDSA, &preferred));
+		CPPUNIT_ASSERT_MESSAGE(caseName, !slhdsa->sign(pair->getPrivateKey(), message, actual, AsymMech::SLHDSA, &preferred));
 	}
 	slhdsa->recycleKeyPair(pair);
 #endif
+}
+
+/** Check that HashSLH-DSA digests with lengths that do not match the pre-hash function are rejected. */
+void SLHDSATests::testSigningVerifyingPreHashedBadDigestLength()
+{
+	AsymmetricKeyPair* kp = generateKeyPair(slhdsa, CKP_SLH_DSA_SHA2_128S);
+	const SLHDSAMechanismParam params = getPreHashParam(Hedge::HEDGE_PREFERRED, CKM_SHA256);
+	const size_t digestLen = params.hashDigestLen;
+	ByteString sig;
+	CPPUNIT_ASSERT(!slhdsa->sign(kp->getPrivateKey(), getRandomData(digestLen - 1), sig, AsymMech::SLHDSA, &params));
+	CPPUNIT_ASSERT(!slhdsa->sign(kp->getPrivateKey(), getRandomData(digestLen + 1), sig, AsymMech::SLHDSA, &params));
+
+	const ByteString digest = getRandomData(digestLen);
+	CPPUNIT_ASSERT(slhdsa->sign(kp->getPrivateKey(), digest, sig, AsymMech::SLHDSA, &params));
+	const ByteString shortDigest(digest.const_byte_str(), digestLen - 1);
+	ByteString longDigest = digest;
+	longDigest += 0xA5;
+	CPPUNIT_ASSERT(!slhdsa->verify(kp->getPublicKey(), shortDigest, sig, AsymMech::SLHDSA, &params));
+	CPPUNIT_ASSERT(!slhdsa->verify(kp->getPublicKey(), longDigest, sig, AsymMech::SLHDSA, &params));
+	CPPUNIT_ASSERT(slhdsa->verify(kp->getPublicKey(), digest, sig, AsymMech::SLHDSA, &params));
+
+	slhdsa->recycleKeyPair(kp);
+}
+
+/** Check that pure SLH-DSA and HashSLH-DSA signatures do not verify under the other mode. */
+void SLHDSATests::testSigningVerifyingPreHashedDomainMixing()
+{
+	AsymmetricKeyPair* kp = generateKeyPair(slhdsa, CKP_SLH_DSA_SHA2_128S);
+	const SLHDSAMechanismParam pureParams(Hedge::HEDGE_PREFERRED);
+	const SLHDSAMechanismParam hashParams = getPreHashParam(Hedge::HEDGE_PREFERRED, CKM_SHA256);
+	const ByteString data = getRandomData(hashParams.hashDigestLen);
+	ByteString sig;
+
+	CPPUNIT_ASSERT(slhdsa->sign(kp->getPrivateKey(), data, sig, AsymMech::SLHDSA, &pureParams));
+	CPPUNIT_ASSERT(!slhdsa->verify(kp->getPublicKey(), data, sig, AsymMech::SLHDSA, &hashParams));
+
+	CPPUNIT_ASSERT(slhdsa->sign(kp->getPrivateKey(), data, sig, AsymMech::SLHDSA, &hashParams));
+	CPPUNIT_ASSERT(!slhdsa->verify(kp->getPublicKey(), data, sig, AsymMech::SLHDSA, &pureParams));
+
+	slhdsa->recycleKeyPair(kp);
 }
 #endif
