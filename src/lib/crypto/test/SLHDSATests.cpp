@@ -10,6 +10,7 @@
  *****************************************************************************/
 
 #include <stdlib.h>
+#include <string>
 #include <utility>
 #include <vector>
 #include <cppunit/extensions/HelperMacros.h>
@@ -41,6 +42,51 @@ static const std::vector<unsigned long> allParameterSets =
 {
 	CKP_SLH_DSA_SHA2_128S, CKP_SLH_DSA_SHAKE_128S, CKP_SLH_DSA_SHA2_128F, CKP_SLH_DSA_SHAKE_128F, CKP_SLH_DSA_SHA2_192S, CKP_SLH_DSA_SHAKE_192S, CKP_SLH_DSA_SHA2_192F, CKP_SLH_DSA_SHAKE_192F, CKP_SLH_DSA_SHA2_256S, CKP_SLH_DSA_SHAKE_256S, CKP_SLH_DSA_SHA2_256F, CKP_SLH_DSA_SHAKE_256F
 };
+
+/** Generate an SLH-DSA key pair for the given parameter set. */
+static AsymmetricKeyPair* generateKeyPair(AsymmetricAlgorithm* slhdsa, unsigned long parameterSet)
+{
+	SLHDSAParameters parameters;
+	parameters.setParameterSet(parameterSet);
+	AsymmetricKeyPair* kp = NULL;
+	CPPUNIT_ASSERT(slhdsa->generateKeyPair(&kp, &parameters));
+	CPPUNIT_ASSERT(kp != NULL);
+	return kp;
+}
+
+/** Generate random bytes for use as a message/digest/context. */
+static ByteString getRandomData(size_t length)
+{
+	ByteString data;
+	RNG* rng = CryptoFactory::i()->getRNG();
+	CPPUNIT_ASSERT(rng != NULL);
+	CPPUNIT_ASSERT(rng->generateRandom(data, length));
+	return data;
+}
+
+/** Construct a string representation of the SLH-DSA parameters used by a test, for use in assertions. */
+static std::string getTestCaseName(const SLHDSAMechanismParam* params)
+{
+	if (params == NULL)
+	{
+		return "no parameters";
+	}
+	static const char* const hedgeNames[] = { "HEDGE_PREFERRED", "HEDGE_REQUIRED", "DETERMINISTIC_REQUIRED" };
+	std::string description = std::string(hedgeNames[params->hedgeType]) + ", " +
+		std::to_string(params->additionalContext.size()) + "-byte context";
+	return description;
+}
+
+/** Sign random data with the given parameters and check that the signature verifies. */
+static void checkSignVerify(AsymmetricAlgorithm* slhdsa, AsymmetricKeyPair* kp, const SLHDSAMechanismParam* params,
+	const std::string& keyName)
+{
+	const std::string message = keyName + ", " + getTestCaseName(params);
+	const ByteString data = getRandomData(567);
+	ByteString sig;
+	CPPUNIT_ASSERT_MESSAGE(message, slhdsa->sign(kp->getPrivateKey(), data, sig, AsymMech::SLHDSA, params));
+	CPPUNIT_ASSERT_MESSAGE(message, slhdsa->verify(kp->getPublicKey(), data, sig, AsymMech::SLHDSA, params));
+}
 
 SLHDSATests::SLHDSATests() : slhdsa(NULL)
 {
@@ -240,352 +286,45 @@ void SLHDSATests::testSigningVerifying()
 {
 	for (const unsigned long parameterSet : allParameterSets)
 	{
-		// Get domain parameters
-		SLHDSAParameters *p = new SLHDSAParameters();
-		CPPUNIT_ASSERT(p != NULL);
-		p->setParameterSet(parameterSet);
-
-		// Generate key-pair
-		AsymmetricKeyPair *kp;
-		CPPUNIT_ASSERT(slhdsa->generateKeyPair(&kp, p));
-
-		// Generate some data to sign
-		ByteString dataToSign;
-
-		RNG *rng = CryptoFactory::i()->getRNG();
-		CPPUNIT_ASSERT(rng != NULL);
-
-		CPPUNIT_ASSERT(rng->generateRandom(dataToSign, 567));
-
-		// Sign the data
-		ByteString sig;
-		CPPUNIT_ASSERT(slhdsa->sign(kp->getPrivateKey(), dataToSign, sig, AsymMech::SLHDSA));
-
-		// And verify it
-		CPPUNIT_ASSERT(slhdsa->verify(kp->getPublicKey(), dataToSign, sig, AsymMech::SLHDSA));
-
+		AsymmetricKeyPair* kp = generateKeyPair(slhdsa, parameterSet);
+		const std::string keyName = OSSL::slhdsaParameterSet2Name(parameterSet);
+		checkSignVerify(slhdsa, kp, NULL, keyName);
 		slhdsa->recycleKeyPair(kp);
-		slhdsa->recycleParameters(p);
 	}
 }
 
 
 
-/** Exercise signing and verification with preferred randomized hedging. */
-void SLHDSATests::testSigningVerifyingHedgePreferred()
+/** Sign and verify with every hedge type and a mix of context lengths. Check that deterministic signatures repeat and contexts that are too long are rejected. */
+void SLHDSATests::testSigningVerifyingHedgeAndContext()
 {
-
-	// Get domain parameters
-	SLHDSAParameters *p = new SLHDSAParameters();
-	CPPUNIT_ASSERT(p != NULL);
-	p->setParameterSet(CKP_SLH_DSA_SHA2_128S);
-
-	// Generate key-pair
-	AsymmetricKeyPair *kp;
-	CPPUNIT_ASSERT(slhdsa->generateKeyPair(&kp, p));
-
-	// Generate some data to sign
-	ByteString dataToSign;
-
-	RNG *rng = CryptoFactory::i()->getRNG();
-	CPPUNIT_ASSERT(rng != NULL);
-
-	CPPUNIT_ASSERT(rng->generateRandom(dataToSign, 567));
-
-	SLHDSAMechanismParam context = SLHDSAMechanismParam(Hedge::Type::HEDGE_PREFERRED);
-
-	// Sign the data
-	ByteString sig;
-	CPPUNIT_ASSERT(slhdsa->sign(kp->getPrivateKey(), dataToSign, sig, AsymMech::SLHDSA, &context));
-
-	// And verify it
-	CPPUNIT_ASSERT(slhdsa->verify(kp->getPublicKey(), dataToSign, sig, AsymMech::SLHDSA, &context));
-
+	AsymmetricKeyPair* kp = generateKeyPair(slhdsa, CKP_SLH_DSA_SHA2_128S);
+	const Hedge::Type hedgeTypes[] = { Hedge::HEDGE_PREFERRED, Hedge::HEDGE_REQUIRED, Hedge::DETERMINISTIC_REQUIRED };
+	const size_t contextLengths[] = { 0, 16, 256 };
+	for (const Hedge::Type hedgeType : hedgeTypes)
+	{
+		for (const size_t contextLength : contextLengths)
+		{
+			const SLHDSAMechanismParam params(hedgeType, getRandomData(contextLength));
+			const ByteString data = getRandomData(567);
+			const std::string message = getTestCaseName(&params);
+			ByteString sig;
+			if (contextLength > 255)
+			{
+				CPPUNIT_ASSERT_MESSAGE(message, !slhdsa->sign(kp->getPrivateKey(), data, sig, AsymMech::SLHDSA, &params));
+				continue;
+			}
+			CPPUNIT_ASSERT_MESSAGE(message, slhdsa->sign(kp->getPrivateKey(), data, sig, AsymMech::SLHDSA, &params));
+			CPPUNIT_ASSERT_MESSAGE(message, slhdsa->verify(kp->getPublicKey(), data, sig, AsymMech::SLHDSA, &params));
+			if (hedgeType == Hedge::DETERMINISTIC_REQUIRED)
+			{
+				ByteString second_sig;
+				CPPUNIT_ASSERT_MESSAGE(message, slhdsa->sign(kp->getPrivateKey(), data, second_sig, AsymMech::SLHDSA, &params));
+				CPPUNIT_ASSERT_MESSAGE(message, second_sig == sig);
+			}
+		}
+	}
 	slhdsa->recycleKeyPair(kp);
-	slhdsa->recycleParameters(p);
-}
-
-/** Verify preferred-hedging signatures bound to a nonempty context. */
-void SLHDSATests::testSigningVerifyingHedgePreferredWithContext()
-{
-	// Get domain parameters
-	SLHDSAParameters *p = new SLHDSAParameters();
-	CPPUNIT_ASSERT(p != NULL);
-	p->setParameterSet(CKP_SLH_DSA_SHA2_128S);
-
-	// Generate key-pair
-	AsymmetricKeyPair *kp;
-	CPPUNIT_ASSERT(slhdsa->generateKeyPair(&kp, p));
-
-	// Generate some data to sign
-	ByteString dataToSign;
-
-	RNG *rng = CryptoFactory::i()->getRNG();
-	CPPUNIT_ASSERT(rng != NULL);
-
-	CPPUNIT_ASSERT(rng->generateRandom(dataToSign, 567));
-
-	std::string contextStr = std::string("HEDGE_PREFERRED");
-	ByteString contextBS((const unsigned char*)contextStr.c_str(), contextStr.size());
-
-	SLHDSAMechanismParam context = SLHDSAMechanismParam(Hedge::Type::HEDGE_PREFERRED, contextBS);
-
-	// Sign the data
-	ByteString sig;
-	CPPUNIT_ASSERT(slhdsa->sign(kp->getPrivateKey(), dataToSign, sig, AsymMech::SLHDSA, &context));
-
-	// And verify it
-	CPPUNIT_ASSERT(slhdsa->verify(kp->getPublicKey(), dataToSign, sig, AsymMech::SLHDSA, &context));
-
-	slhdsa->recycleKeyPair(kp);
-	slhdsa->recycleParameters(p);
-}
-
-/** Reject an overlong context when randomized hedging is preferred. */
-void SLHDSATests::testSigningVerifyingHedgePreferredWithContextTooLong()
-{
-	// Get domain parameters
-	SLHDSAParameters *p = new SLHDSAParameters();
-	CPPUNIT_ASSERT(p != NULL);
-	p->setParameterSet(CKP_SLH_DSA_SHA2_128S);
-
-	// Generate key-pair
-	AsymmetricKeyPair *kp;
-	CPPUNIT_ASSERT(slhdsa->generateKeyPair(&kp, p));
-
-	// Generate some data to sign
-	ByteString dataToSign;
-
-	RNG *rng = CryptoFactory::i()->getRNG();
-	CPPUNIT_ASSERT(rng != NULL);
-
-	CPPUNIT_ASSERT(rng->generateRandom(dataToSign, 567));
-
-	std::string contextStr = std::string("HEDGE_PREFERREDHEDGE_PREFERREDHEDGE_PREFERREDHEDGE_PREFERREDHEDGE_PREFERREDHEDGE_PREFERREDHEDGE_PREFERREDHEDGE_PREFERREDHEDGE_PREFERREDHEDGE_PREFERREDHEDGE_PREFERREDHEDGE_PREFERREDHEDGE_PREFERREDHEDGE_PREFERREDHEDGE_PREFERREDHEDGE_PREFERREDHEDGE_PREFERREDHEDGE_PREFERRED");
-	ByteString contextBS((const unsigned char*)contextStr.c_str(), contextStr.size());
-
-	SLHDSAMechanismParam context = SLHDSAMechanismParam(Hedge::Type::HEDGE_PREFERRED, contextBS);
-
-	// Sign the data
-	ByteString sig;
-	CPPUNIT_ASSERT_EQUAL(false, slhdsa->sign(kp->getPrivateKey(), dataToSign, sig, AsymMech::SLHDSA, &context));
-
-	slhdsa->recycleKeyPair(kp);
-	slhdsa->recycleParameters(p);
-}
-
-/** Exercise signatures that require randomized hedging. */
-void SLHDSATests::testSigningVerifyingHedgeRequired()
-{
-	// Get domain parameters
-	SLHDSAParameters *p = new SLHDSAParameters();
-	CPPUNIT_ASSERT(p != NULL);
-	p->setParameterSet(CKP_SLH_DSA_SHA2_128S);
-
-	// Generate key-pair
-	AsymmetricKeyPair *kp;
-	CPPUNIT_ASSERT(slhdsa->generateKeyPair(&kp, p));
-
-	// Generate some data to sign
-	ByteString dataToSign;
-
-	RNG *rng = CryptoFactory::i()->getRNG();
-	CPPUNIT_ASSERT(rng != NULL);
-
-	CPPUNIT_ASSERT(rng->generateRandom(dataToSign, 567));
-
-	SLHDSAMechanismParam context = SLHDSAMechanismParam(Hedge::Type::HEDGE_REQUIRED);
-
-	// Sign the data
-	ByteString sig;
-	CPPUNIT_ASSERT(slhdsa->sign(kp->getPrivateKey(), dataToSign, sig, AsymMech::SLHDSA, &context));
-
-	// And verify it
-	CPPUNIT_ASSERT(slhdsa->verify(kp->getPublicKey(), dataToSign, sig, AsymMech::SLHDSA, &context));
-
-	slhdsa->recycleKeyPair(kp);
-	slhdsa->recycleParameters(p);
-}
-
-/** Verify required-hedging signatures bound to a nonempty context. */
-void SLHDSATests::testSigningVerifyingHedgeRequiredWithContext()
-{
-	// Get domain parameters
-	SLHDSAParameters *p = new SLHDSAParameters();
-	CPPUNIT_ASSERT(p != NULL);
-	p->setParameterSet(CKP_SLH_DSA_SHA2_128S);
-
-	// Generate key-pair
-	AsymmetricKeyPair *kp;
-	CPPUNIT_ASSERT(slhdsa->generateKeyPair(&kp, p));
-
-	// Generate some data to sign
-	ByteString dataToSign;
-
-	RNG *rng = CryptoFactory::i()->getRNG();
-	CPPUNIT_ASSERT(rng != NULL);
-
-	CPPUNIT_ASSERT(rng->generateRandom(dataToSign, 567));
-
-	std::string contextStr = std::string("HEDGE_REQUIRED");
-	ByteString contextBS((const unsigned char*)contextStr.c_str(), contextStr.size());
-
-	SLHDSAMechanismParam context = SLHDSAMechanismParam(Hedge::Type::HEDGE_REQUIRED, contextBS);
-
-	// Sign the data
-	ByteString sig;
-	CPPUNIT_ASSERT(slhdsa->sign(kp->getPrivateKey(), dataToSign, sig, AsymMech::SLHDSA, &context));
-
-	// And verify it
-	CPPUNIT_ASSERT(slhdsa->verify(kp->getPublicKey(), dataToSign, sig, AsymMech::SLHDSA, &context));
-
-	slhdsa->recycleKeyPair(kp);
-	slhdsa->recycleParameters(p);
-}
-
-/** Reject an overlong context when randomized hedging is required. */
-void SLHDSATests::testSigningVerifyingHedgeRequiredWithContextTooLong()
-{
-	// Get domain parameters
-	SLHDSAParameters *p = new SLHDSAParameters();
-	CPPUNIT_ASSERT(p != NULL);
-	p->setParameterSet(CKP_SLH_DSA_SHA2_128S);
-
-	// Generate key-pair
-	AsymmetricKeyPair *kp;
-	CPPUNIT_ASSERT(slhdsa->generateKeyPair(&kp, p));
-
-	// Generate some data to sign
-	ByteString dataToSign;
-
-	RNG *rng = CryptoFactory::i()->getRNG();
-	CPPUNIT_ASSERT(rng != NULL);
-
-	CPPUNIT_ASSERT(rng->generateRandom(dataToSign, 567));
-
-	std::string contextStr = std::string("HEDGE_REQUIREDHEDGE_REQUIREDHEDGE_REQUIREDHEDGE_REQUIREDHEDGE_REQUIREDHEDGE_REQUIREDHEDGE_REQUIREDHEDGE_REQUIREDHEDGE_REQUIREDHEDGE_REQUIREDHEDGE_REQUIREDHEDGE_REQUIREDHEDGE_REQUIREDHEDGE_REQUIREDHEDGE_REQUIREDHEDGE_REQUIREDHEDGE_REQUIREDHEDGE_REQUIREDHEDGE_REQUIRED");
-	ByteString contextBS((const unsigned char*)contextStr.c_str(), contextStr.size());
-
-	SLHDSAMechanismParam context = SLHDSAMechanismParam(Hedge::Type::HEDGE_REQUIRED, contextBS);
-
-	// Sign the data
-	ByteString sig;
-	CPPUNIT_ASSERT(!slhdsa->sign(kp->getPrivateKey(), dataToSign, sig, AsymMech::SLHDSA, &context));
-
-	slhdsa->recycleKeyPair(kp);
-	slhdsa->recycleParameters(p);
-}
-
-/** Check repeatable signatures when deterministic signing is required. */
-void SLHDSATests::testSigningVerifyingDeterministic()
-{
-	// Get domain parameters
-	SLHDSAParameters *p = new SLHDSAParameters();
-	CPPUNIT_ASSERT(p != NULL);
-	p->setParameterSet(CKP_SLH_DSA_SHA2_128S);
-
-	// Generate key-pair
-	AsymmetricKeyPair *kp;
-	CPPUNIT_ASSERT(slhdsa->generateKeyPair(&kp, p));
-
-	// Generate some data to sign
-	ByteString dataToSign;
-
-	RNG *rng = CryptoFactory::i()->getRNG();
-	CPPUNIT_ASSERT(rng != NULL);
-
-	CPPUNIT_ASSERT(rng->generateRandom(dataToSign, 567));
-
-	SLHDSAMechanismParam context = SLHDSAMechanismParam(Hedge::Type::DETERMINISTIC_REQUIRED);
-
-	// Sign the data
-	ByteString sig1;
-	CPPUNIT_ASSERT(slhdsa->sign(kp->getPrivateKey(), dataToSign, sig1, AsymMech::SLHDSA, &context));
-
-	// Sign again and assert identical signature
-	ByteString sig2;
-	CPPUNIT_ASSERT(slhdsa->sign(kp->getPrivateKey(), dataToSign, sig2, AsymMech::SLHDSA, &context));
-	CPPUNIT_ASSERT(sig1 == sig2);
-
-	// And verify it
-	CPPUNIT_ASSERT(slhdsa->verify(kp->getPublicKey(), dataToSign, sig1, AsymMech::SLHDSA, &context));
-
-	slhdsa->recycleKeyPair(kp);
-	slhdsa->recycleParameters(p);
-}
-
-/** Check deterministic signing and verification with a nonempty context. */
-void SLHDSATests::testSigningVerifyingDeterministicWithContext()
-{
-	// Get domain parameters
-	SLHDSAParameters *p = new SLHDSAParameters();
-	CPPUNIT_ASSERT(p != NULL);
-	p->setParameterSet(CKP_SLH_DSA_SHA2_128S);
-
-	// Generate key-pair
-	AsymmetricKeyPair *kp;
-	CPPUNIT_ASSERT(slhdsa->generateKeyPair(&kp, p));
-
-	// Generate some data to sign
-	ByteString dataToSign;
-
-	RNG *rng = CryptoFactory::i()->getRNG();
-	CPPUNIT_ASSERT(rng != NULL);
-
-	CPPUNIT_ASSERT(rng->generateRandom(dataToSign, 567));
-
-	std::string contextStr = std::string("DETERMINISTIC_REQUIRED");
-	ByteString contextBS((const unsigned char*)contextStr.c_str(), contextStr.size());
-
-	SLHDSAMechanismParam context = SLHDSAMechanismParam(Hedge::Type::DETERMINISTIC_REQUIRED, contextBS);
-
-	// Sign the data
-	ByteString sig1;
-	CPPUNIT_ASSERT(slhdsa->sign(kp->getPrivateKey(), dataToSign, sig1, AsymMech::SLHDSA, &context));
-
-	// Sign again and assert identical signature
-	ByteString sig2;
-	CPPUNIT_ASSERT(slhdsa->sign(kp->getPrivateKey(), dataToSign, sig2, AsymMech::SLHDSA, &context));
-	CPPUNIT_ASSERT(sig1 == sig2);
-
-	// And verify it
-	CPPUNIT_ASSERT(slhdsa->verify(kp->getPublicKey(), dataToSign, sig1, AsymMech::SLHDSA, &context));
-
-	slhdsa->recycleKeyPair(kp);
-	slhdsa->recycleParameters(p);
-}
-
-/** Reject an overlong context in deterministic signing and verification. */
-void SLHDSATests::testSigningVerifyingDeterministicWithContextTooLong()
-{
-	// Get domain parameters
-	SLHDSAParameters *p = new SLHDSAParameters();
-	CPPUNIT_ASSERT(p != NULL);
-	p->setParameterSet(CKP_SLH_DSA_SHA2_128S);
-
-	// Generate key-pair
-	AsymmetricKeyPair *kp;
-	CPPUNIT_ASSERT(slhdsa->generateKeyPair(&kp, p));
-
-	// Generate some data to sign
-	ByteString dataToSign;
-
-	RNG *rng = CryptoFactory::i()->getRNG();
-	CPPUNIT_ASSERT(rng != NULL);
-
-	CPPUNIT_ASSERT(rng->generateRandom(dataToSign, 567));
-
-	std::string contextStr = std::string("DETERMINISTIC_REQUIREDDETERMINISTIC_REQUIREDDETERMINISTIC_REQUIREDDETERMINISTIC_REQUIREDDETERMINISTIC_REQUIREDDETERMINISTIC_REQUIREDDETERMINISTIC_REQUIREDDETERMINISTIC_REQUIREDDETERMINISTIC_REQUIREDDETERMINISTIC_REQUIREDDETERMINISTIC_REQUIREDDETERMINISTIC_REQUIRED");
-	ByteString contextBS((const unsigned char*)contextStr.c_str(), contextStr.size());
-
-	SLHDSAMechanismParam context = SLHDSAMechanismParam(Hedge::Type::DETERMINISTIC_REQUIRED, contextBS);
-
-	// Sign the data
-	ByteString sig;
-	CPPUNIT_ASSERT(!slhdsa->sign(kp->getPrivateKey(), dataToSign, sig, AsymMech::SLHDSA, &context));
-
-	slhdsa->recycleKeyPair(kp);
-	slhdsa->recycleParameters(p);
 }
 
 
