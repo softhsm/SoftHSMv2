@@ -68,6 +68,9 @@ class SignVerifyTests : public TestsBase
 	CPPUNIT_TEST(testSLHDSAMechanismPolicy);
 #endif
 	CPPUNIT_TEST_PARAMETERIZED(testSLHDSASignVerify, {CKP_SLH_DSA_SHA2_128S, CKP_SLH_DSA_SHAKE_128F});
+	CPPUNIT_TEST(testHashSLHDSASignVerifyMismatchedParams);
+	CPPUNIT_TEST(testHashSLHDSAInvalidParams);
+	CPPUNIT_TEST(testHashSLHDSAWrongDigestLength);
 #endif
 	CPPUNIT_TEST(testSignInitWrongKeyType);
 	CPPUNIT_TEST(testVerifyInitWrongKeyType);
@@ -94,6 +97,9 @@ public:
 #endif
 #ifdef WITH_SLH_DSA
 	void testSLHDSASignVerify(CK_ULONG parameterSet);
+	void testHashSLHDSASignVerifyMismatchedParams();
+	void testHashSLHDSAInvalidParams();
+	void testHashSLHDSAWrongDigestLength();
 	void testSLHDSAImportLengths();
 	void testSLHDSAParameterSets();
 	void testSLHDSAInvalidWrappedKey();
@@ -109,6 +115,7 @@ public:
 protected:
 #ifdef WITH_SLH_DSA
 	void verifySLHDSAContexts(CK_SESSION_HANDLE session, CK_OBJECT_HANDLE publicKey, CK_BYTE_PTR data, CK_ULONG dataLen, CK_BYTE_PTR signature, CK_ULONG signatureLen, CK_SIGN_ADDITIONAL_CONTEXT* context, bool multipart);
+	void signVerifyMismatchedSLHDSAParams(CK_BYTE_PTR digest, size_t digestSize, CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hPublicKey, CK_OBJECT_HANDLE hPrivateKey, CK_MECHANISM_PTR signMechanism, CK_MECHANISM_PTR verifyMechanism, CK_RV expectedRV);
 #endif
 	CK_RV generateRSA(CK_SESSION_HANDLE hSession, CK_BBOOL bTokenPuk, CK_BBOOL bPrivatePuk, CK_BBOOL bTokenPrk, CK_BBOOL bPrivatePrk, CK_OBJECT_HANDLE &hPuk, CK_OBJECT_HANDLE &hPrk);
 #ifdef WITH_ECC
