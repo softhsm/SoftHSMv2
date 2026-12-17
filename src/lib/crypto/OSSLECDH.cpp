@@ -157,7 +157,17 @@ bool OSSLECDH::generateKeyPair(AsymmetricKeyPair** ppKeyPair, AsymmetricParamete
 	// Create an asymmetric key-pair object to return
 	OSSLECKeyPair* kp = new OSSLECKeyPair();
 
-	((OSSLECPublicKey*) kp->getPublicKey())->setFromOSSL(eckey);
+	EVP_PKEY* pkey = EVP_PKEY_new();
+	if (pkey == NULL || !EVP_PKEY_assign_EC_KEY(pkey, EC_KEY_dup(eckey)))
+	{
+		ERROR_MSG("Failed to wrap ECDH public key");
+		EVP_PKEY_free(pkey);
+		EC_KEY_free(eckey);
+		delete kp;
+		return false;
+	}
+	((OSSLECPublicKey*) kp->getPublicKey())->setFromOSSL(pkey);
+	EVP_PKEY_free(pkey);
 	((OSSLECPrivateKey*) kp->getPrivateKey())->setFromOSSL(eckey);
 
 	*ppKeyPair = kp;
@@ -179,11 +189,15 @@ bool OSSLECDH::deriveKey(SymmetricKey **ppSymmetricKey, PublicKey* publicKey, Pr
 	}
 
 	// Get keys
-	EC_KEY *pub = ((OSSLECPublicKey *)publicKey)->getOSSLKey();
+	OSSLECPublicKey* pubKey = (OSSLECPublicKey*) publicKey;
+	EC_GROUP* grp = OSSL::byteString2grp(pubKey->getEC());
+	EC_POINT* pub = (grp != NULL) ? OSSL::byteString2pt(pubKey->getQ(), grp) : NULL;
+	EC_GROUP_free(grp);
 	EC_KEY *priv = ((OSSLECPrivateKey *)privateKey)->getOSSLKey();
-	if (pub == NULL || EC_KEY_get0_public_key(pub) == NULL || priv == NULL)
+	if (pub == NULL || priv == NULL)
 	{
 		ERROR_MSG("Failed to get OpenSSL ECDH keys");
+		EC_POINT_free(pub);
 
 		return false;
 	}
@@ -194,21 +208,17 @@ bool OSSLECDH::deriveKey(SymmetricKey **ppSymmetricKey, PublicKey* publicKey, Pr
 #ifdef WITH_FIPS
 	if (FIPS_mode())
 	{
-		ECDH_set_method(pub, FIPS_ecdh_openssl());
 		ECDH_set_method(priv, FIPS_ecdh_openssl());
 	}
 	else
 	{
-		ECDH_set_method(pub, ECDH_OpenSSL());
 		ECDH_set_method(priv, ECDH_OpenSSL());
 	}
 #else
-	ECDH_set_method(pub, ECDH_OpenSSL());
 	ECDH_set_method(priv, ECDH_OpenSSL());
 #endif
 
 #else
-	EC_KEY_set_method(pub, EC_KEY_OpenSSL());
 	EC_KEY_set_method(priv, EC_KEY_OpenSSL());
 #endif
 
@@ -217,7 +227,8 @@ bool OSSLECDH::deriveKey(SymmetricKey **ppSymmetricKey, PublicKey* publicKey, Pr
 	int size = ((OSSLECPublicKey *)publicKey)->getOrderLength();
 	secret.wipe(size);
 	derivedSecret.wipe(size);
-	int keySize = ECDH_compute_key(&derivedSecret[0], derivedSecret.size(), EC_KEY_get0_public_key(pub), priv, NULL);
+	int keySize = ECDH_compute_key(&derivedSecret[0], derivedSecret.size(), pub, priv, NULL);
+	EC_POINT_free(pub);
 
 	if (keySize <= 0)
 	{
