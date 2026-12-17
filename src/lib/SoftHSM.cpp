@@ -2760,6 +2760,19 @@ CK_RV SoftHSM::SymEncryptInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMech
 	// adjust key bit length
 	secretkey->setBitLen(secretkey->getKeyBits().size() * bb);
 
+	// Key wrap skips cipher initialisation below, so validate the
+	// AES key size here; an imported key object can hold a value
+	// that is not 16, 24 or 32 bytes.
+	if (wrapMode != SymWrap::Unknown &&
+	    secretkey->getKeyBits().size() != 16 &&
+	    secretkey->getKeyBits().size() != 24 &&
+	    secretkey->getKeyBits().size() != 32)
+	{
+		cipher->recycleKey(secretkey);
+		CryptoFactory::i()->recycleSymmetricAlgorithm(cipher);
+		return CKR_KEY_SIZE_RANGE;
+	}
+
 	// Initialize encryption. Key wrap is a single-part operation on the
 	// whole input, so there is no streaming cipher state to initialise.
 	if (wrapMode == SymWrap::Unknown &&
@@ -2936,7 +2949,8 @@ static CK_RV SymEncrypt(Session* session, CK_BYTE_PTR pData, CK_ULONG ulDataLen,
 	{
 		// RFC 5649 key wrap with padding: any non-empty input length,
 		// output is the input padded to a multiple of 8 plus 8 bytes.
-		if (ulDataLen == 0)
+		// The RFC 5649 AIV carries the message length in 32 bits.
+		if (ulDataLen == 0 || ulDataLen > 0xffffffff)
 		{
 			session->resetOp();
 			return CKR_DATA_LEN_RANGE;
@@ -3590,6 +3604,19 @@ CK_RV SoftHSM::SymDecryptInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMech
 
 	// adjust key bit length
 	secretkey->setBitLen(secretkey->getKeyBits().size() * bb);
+
+	// Key wrap skips cipher initialisation below, so validate the
+	// AES key size here; an imported key object can hold a value
+	// that is not 16, 24 or 32 bytes.
+	if (wrapMode != SymWrap::Unknown &&
+	    secretkey->getKeyBits().size() != 16 &&
+	    secretkey->getKeyBits().size() != 24 &&
+	    secretkey->getKeyBits().size() != 32)
+	{
+		cipher->recycleKey(secretkey);
+		CryptoFactory::i()->recycleSymmetricAlgorithm(cipher);
+		return CKR_KEY_SIZE_RANGE;
+	}
 
 	// Initialize decryption. Key wrap is a single-part operation on the
 	// whole input, so there is no streaming cipher state to initialise.

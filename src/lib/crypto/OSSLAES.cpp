@@ -45,6 +45,10 @@ bool OSSLAES::wrapKey(const SymmetricKey* key, const SymWrap::Type mode, const B
 		return false;
 	if (in.size() == 0)
 		return false;
+	// The RFC 5649 AIV carries the message length in 32 bits.
+	if ((mode == SymWrap::AES_KEYWRAP_PAD || mode == SymWrap::AES_KEYWRAP_KWP) &&
+	    in.size() > 0xffffffff)
+		return false;
 
 	return wrapUnwrapKey(key, mode, in, out, 1, iv);
 }

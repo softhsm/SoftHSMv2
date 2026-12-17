@@ -33,6 +33,7 @@
 #include "config.h"
 #include "BotanAES.h"
 #include <algorithm>
+#include <botan/mem_ops.h>
 #include <botan/rfc3394.h>
 #include <botan/version.h>
 
@@ -51,7 +52,8 @@ namespace {
 bool kwpWrapWithIV(Botan::BlockCipher& aes, const ByteString& iv,
 		   const ByteString& in, ByteString& out)
 {
-	if (iv.size() != 4 || in.size() == 0)
+	// The AIV carries the message length in 32 bits.
+	if (iv.size() != 4 || in.size() == 0 || in.size() > 0xffffffff)
 		return false;
 
 	// Pad the plaintext with zeros to a multiple of 8 bytes.
@@ -66,7 +68,7 @@ bool kwpWrapWithIV(Botan::BlockCipher& aes, const ByteString& iv,
 	a[6] = (in.size() >> 8) & 0xff;
 	a[7] = in.size() & 0xff;
 
-	std::vector<uint8_t> r(paddedLen, 0);
+	Botan::secure_vector<uint8_t> r(paddedLen, 0);
 	memcpy(r.data(), in.const_byte_str(), in.size());
 
 	if (n == 1)
@@ -77,6 +79,8 @@ bool kwpWrapWithIV(Botan::BlockCipher& aes, const ByteString& iv,
 		aes.encrypt_n(block, block, 1);
 		out.resize(16);
 		memcpy(&out[0], block, 16);
+		Botan::secure_scrub_memory(a, sizeof(a));
+		Botan::secure_scrub_memory(block, sizeof(block));
 		return true;
 	}
 
@@ -90,6 +94,7 @@ bool kwpWrapWithIV(Botan::BlockCipher& aes, const ByteString& iv,
 			aes.encrypt_n(block, block, 1);
 			memcpy(a, block, 8);
 			memcpy(&r[(i - 1) * 8], block + 8, 8);
+			Botan::secure_scrub_memory(block, sizeof(block));
 			// A = MSB(64, B) ^ t, where t = n*j + i
 			uint64_t tval = n * j + i;
 			for (int k = 0; k < 8; k++)
@@ -100,6 +105,7 @@ bool kwpWrapWithIV(Botan::BlockCipher& aes, const ByteString& iv,
 	out.resize(8 + paddedLen);
 	memcpy(&out[0], a, 8);
 	memcpy(&out[8], r.data(), paddedLen);
+	Botan::secure_scrub_memory(a, sizeof(a));
 	return true;
 }
 
@@ -111,7 +117,7 @@ bool kwpUnwrapWithIV(Botan::BlockCipher& aes, const ByteString& iv,
 
 	size_t n = in.size() / 8 - 1;
 	unsigned char a[8];
-	std::vector<uint8_t> r(in.size() - 8);
+	Botan::secure_vector<uint8_t> r(in.size() - 8);
 
 	if (n == 1)
 	{
@@ -120,6 +126,7 @@ bool kwpUnwrapWithIV(Botan::BlockCipher& aes, const ByteString& iv,
 		aes.decrypt_n(block, block, 1);
 		memcpy(a, block, 8);
 		memcpy(r.data(), block + 8, 8);
+		Botan::secure_scrub_memory(block, sizeof(block));
 	}
 	else
 	{
@@ -138,6 +145,7 @@ bool kwpUnwrapWithIV(Botan::BlockCipher& aes, const ByteString& iv,
 				aes.decrypt_n(block, block, 1);
 				memcpy(a, block, 8);
 				memcpy(&r[(i - 1) * 8], block + 8, 8);
+				Botan::secure_scrub_memory(block, sizeof(block));
 			}
 		}
 	}
@@ -145,19 +153,29 @@ bool kwpUnwrapWithIV(Botan::BlockCipher& aes, const ByteString& iv,
 	// Verify the AIV: prefix must match and the message length must
 	// be consistent with the padded length, with zero padding.
 	if (memcmp(a, iv.const_byte_str(), 4) != 0)
+	{
+		Botan::secure_scrub_memory(a, sizeof(a));
 		return false;
+	}
 	size_t mli = (size_t(a[4]) << 24) | (size_t(a[5]) << 16) |
 		     (size_t(a[6]) << 8) | size_t(a[7]);
 	if (mli == 0 || mli > r.size() || mli <= r.size() - 8)
+	{
+		Botan::secure_scrub_memory(a, sizeof(a));
 		return false;
+	}
 	for (size_t i = mli; i < r.size(); i++)
 	{
 		if (r[i] != 0)
+		{
+			Botan::secure_scrub_memory(a, sizeof(a));
 			return false;
+		}
 	}
 
 	out.resize(mli);
 	memcpy(&out[0], r.data(), mli);
+	Botan::secure_scrub_memory(a, sizeof(a));
 	return true;
 }
 
@@ -216,7 +234,8 @@ bool BotanAES::wrapKey(const SymmetricKey* key, const SymWrap::Type mode, const 
 #ifdef HAVE_AES_KEY_WRAP_PAD
 	else if (mode == SymWrap::AES_KEYWRAP_PAD || mode == SymWrap::AES_KEYWRAP_KWP)
 	{
-		if (in.size() == 0)
+		// The RFC 5649 AIV carries the message length in 32 bits.
+		if (in.size() == 0 || in.size() > 0xffffffff)
 			return false;
 		try
 		{

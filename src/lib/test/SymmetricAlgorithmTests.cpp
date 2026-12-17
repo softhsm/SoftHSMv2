@@ -2184,6 +2184,39 @@ void SymmetricAlgorithmTests::testAesKeyWrapKwp()
 		CPPUNIT_ASSERT(rv == CKR_MECHANISM_PARAM_INVALID);
 	}
 
+	// A length that does not fit the 32-bit RFC 5649 AIV length
+	// field is rejected before any data is read.
+	rv = CRYPTOKI_F_PTR( C_EncryptInit(hSession, &kwpMech, hKey) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	CK_ULONG hugeLen = 0;
+	rv = CRYPTOKI_F_PTR( C_Encrypt(hSession, hello, CK_ULONG(0x100000000), NULL_PTR, &hugeLen) );
+	CPPUNIT_ASSERT(rv == CKR_DATA_LEN_RANGE);
+
+	// An imported AES key whose value is not 16, 24 or 32 bytes
+	// must be rejected at init, even though key wrap skips cipher
+	// initialisation.
+	CK_BYTE badKekValue[15] = { 0 };
+	CK_ATTRIBUTE badKekAttribs[] = {
+		{ CKA_CLASS, &secretClass, sizeof(secretClass) },
+		{ CKA_KEY_TYPE, &aesKeyType, sizeof(aesKeyType) },
+		{ CKA_TOKEN, &bFalse, sizeof(bFalse) },
+		{ CKA_PRIVATE, &bFalse, sizeof(bFalse) },
+		{ CKA_ENCRYPT, &bTrue, sizeof(bTrue) },
+		{ CKA_DECRYPT, &bTrue, sizeof(bTrue) },
+		{ CKA_WRAP, &bTrue, sizeof(bTrue) },
+		{ CKA_UNWRAP, &bTrue, sizeof(bTrue) },
+		{ CKA_VALUE, badKekValue, sizeof(badKekValue) }
+	};
+	CK_OBJECT_HANDLE hBadKey = CK_INVALID_HANDLE;
+	rv = CRYPTOKI_F_PTR( C_CreateObject(hSession, badKekAttribs, sizeof(badKekAttribs)/sizeof(CK_ATTRIBUTE), &hBadKey) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	rv = CRYPTOKI_F_PTR( C_EncryptInit(hSession, &kwpMech, hBadKey) );
+	CPPUNIT_ASSERT(rv == CKR_KEY_SIZE_RANGE);
+	rv = CRYPTOKI_F_PTR( C_DecryptInit(hSession, &kwpMech, hBadKey) );
+	CPPUNIT_ASSERT(rv == CKR_KEY_SIZE_RANGE);
+	rv = CRYPTOKI_F_PTR( C_DestroyObject(hSession, hBadKey) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
 	rv = CRYPTOKI_F_PTR( C_DestroyObject(hSession, hSecret) );
 	CPPUNIT_ASSERT(rv == CKR_OK);
 	rv = CRYPTOKI_F_PTR( C_DestroyObject(hSession, hKey) );
