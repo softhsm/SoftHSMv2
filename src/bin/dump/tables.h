@@ -510,6 +510,7 @@ void fill_CKM_table(std::map<unsigned long, std::string> &t)
 	t[CKM_ML_KEM] = "CKM_ML_KEM";
 	t[CKM_SLH_DSA_KEY_PAIR_GEN] = "CKM_SLH_DSA_KEY_PAIR_GEN";
 	t[CKM_SLH_DSA] = "CKM_SLH_DSA";
+	t[CKM_HASH_SLH_DSA] = "CKM_HASH_SLH_DSA";
 }
 
 void fill_CKO_table(std::map<unsigned long, std::string> &t)
