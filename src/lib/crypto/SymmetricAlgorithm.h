@@ -69,7 +69,8 @@ struct SymWrap
 	{
 		Unknown,
 		AES_KEYWRAP,
-		AES_KEYWRAP_PAD
+		AES_KEYWRAP_PAD,
+		AES_KEYWRAP_KWP
 	};
 };
 
@@ -93,9 +94,11 @@ public:
 	virtual bool decryptFinal(ByteString& data);
 
 	// Wrap/Unwrap keys
-	virtual bool wrapKey(const SymmetricKey* key, const SymWrap::Type mode, const ByteString& in, ByteString& out) = 0;
+	// The optional IV is the 4-byte first half of the RFC 5649 alternative
+	// initial value (AIV) for AES_KEYWRAP_KWP; empty selects the default AIV.
+	virtual bool wrapKey(const SymmetricKey* key, const SymWrap::Type mode, const ByteString& in, ByteString& out, const ByteString& iv = ByteString()) = 0;
 
-	virtual bool unwrapKey(const SymmetricKey* key, const SymWrap::Type mode, const ByteString& in, ByteString& out) = 0;
+	virtual bool unwrapKey(const SymmetricKey* key, const SymWrap::Type mode, const ByteString& in, ByteString& out, const ByteString& iv = ByteString()) = 0;
 
 	// Key factory
 	virtual void recycleKey(SymmetricKey* toRecycle);

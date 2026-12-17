@@ -56,6 +56,7 @@ Session::Session(Slot* inSlot, bool inIsReadWrite, CK_VOID_PTR inPApplication, C
 	publicKey = NULL;
 	privateKey = NULL;
 	symmetricKey = NULL;
+	wrapMode = SymWrap::Unknown;
 	param = NULL;
 	paramLen = 0;
 	mechanismParam = NULL;
@@ -84,6 +85,7 @@ Session::Session()
 	publicKey = NULL;
 	privateKey = NULL;
 	symmetricKey = NULL;
+	wrapMode = SymWrap::Unknown;
 	param = NULL;
 	paramLen = 0;
 	mechanismParam = NULL;
@@ -246,6 +248,8 @@ void Session::resetOp()
 
 	operation = SESSION_OP_NONE;
 	reAuthentication = false;
+	wrapMode = SymWrap::Unknown;
+	wrapIV.wipe();
 }
 
 void Session::setFindOp(FindOperation *inFindOp)
@@ -476,4 +480,24 @@ void Session::setSymmetricKey(SymmetricKey* inSymmetricKey)
 SymmetricKey* Session::getSymmetricKey()
 {
 	return symmetricKey;
+}
+
+void Session::setWrapMode(SymWrap::Type inWrapMode)
+{
+	wrapMode = inWrapMode;
+}
+
+SymWrap::Type Session::getWrapMode()
+{
+	return wrapMode;
+}
+
+void Session::setWrapIV(const ByteString& inWrapIV)
+{
+	wrapIV = inWrapIV;
+}
+
+ByteString Session::getWrapIV()
+{
+	return wrapIV;
 }

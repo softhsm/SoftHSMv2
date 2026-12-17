@@ -38,33 +38,35 @@
 
 // Wrap/Unwrap keys
 #ifdef HAVE_AES_KEY_WRAP
-bool OSSLAES::wrapKey(const SymmetricKey* key, const SymWrap::Type mode, const ByteString& in, ByteString& out)
+bool OSSLAES::wrapKey(const SymmetricKey* key, const SymWrap::Type mode, const ByteString& in, ByteString& out, const ByteString& iv)
 {
 	// RFC 3394 input length checks do not apply to RFC 5649 mode with padding
 	if (mode == SymWrap::AES_KEYWRAP && !checkLength(in.size(), 16, "wrap"))
 		return false;
+	if (in.size() == 0)
+		return false;
 
-	return wrapUnwrapKey(key, mode, in, out, 1);
+	return wrapUnwrapKey(key, mode, in, out, 1, iv);
 }
 #else
-bool OSSLAES::wrapKey(const SymmetricKey* /*key*/, const SymWrap::Type /*mode*/, const ByteString& /*in*/, ByteString& /*out*/)
+bool OSSLAES::wrapKey(const SymmetricKey* /*key*/, const SymWrap::Type /*mode*/, const ByteString& /*in*/, ByteString& /*out*/, const ByteString& /*iv*/)
 {
 	return false;
 }
 #endif
 
 #ifdef HAVE_AES_KEY_WRAP
-bool OSSLAES::unwrapKey(const SymmetricKey* key, const SymWrap::Type mode, const ByteString& in, ByteString& out)
+bool OSSLAES::unwrapKey(const SymmetricKey* key, const SymWrap::Type mode, const ByteString& in, ByteString& out, const ByteString& iv)
 {
 	// RFC 3394 algorithm produce at least 3 blocks of data
 	if ((mode == SymWrap::AES_KEYWRAP && !checkLength(in.size(), 24, "unwrap")) ||
 	// RFC 5649 algorithm produce at least 2 blocks of data
-	    (mode == SymWrap::AES_KEYWRAP_PAD && !checkLength(in.size(), 16, "unwrap")))
+	    ((mode == SymWrap::AES_KEYWRAP_PAD || mode == SymWrap::AES_KEYWRAP_KWP) && !checkLength(in.size(), 16, "unwrap")))
 		return false;
-	return wrapUnwrapKey(key, mode, in, out, 0);
+	return wrapUnwrapKey(key, mode, in, out, 0, iv);
 }
 #else
-bool OSSLAES::unwrapKey(const SymmetricKey* /*key*/, const SymWrap::Type /*mode*/, const ByteString& /*in*/, ByteString& /*out*/)
+bool OSSLAES::unwrapKey(const SymmetricKey* /*key*/, const SymWrap::Type /*mode*/, const ByteString& /*in*/, ByteString& /*out*/, const ByteString& /*iv*/)
 {
 	return false;
 }
@@ -119,7 +121,7 @@ const EVP_CIPHER* OSSLAES::getWrapCipher(const SymWrap::Type mode, const Symmetr
 	}
 #endif
 #ifdef HAVE_AES_KEY_WRAP_PAD
-	if (mode == SymWrap::AES_KEYWRAP_PAD)
+	if (mode == SymWrap::AES_KEYWRAP_PAD || mode == SymWrap::AES_KEYWRAP_KWP)
 	{
 		// RFC 5649 AES key wrap with pad
 		switch(key->getBitLen())
@@ -141,7 +143,7 @@ const EVP_CIPHER* OSSLAES::getWrapCipher(const SymWrap::Type mode, const Symmetr
 // EVP wrapping/unwrapping
 // wrap = 1 -> wrapping
 // wrap = 0 -> unwrapping
-bool OSSLAES::wrapUnwrapKey(const SymmetricKey* key, const SymWrap::Type mode, const ByteString& in, ByteString& out, const int wrap) const
+bool OSSLAES::wrapUnwrapKey(const SymmetricKey* key, const SymWrap::Type mode, const ByteString& in, ByteString& out, const int wrap, const ByteString& iv) const
 {
 	const char *prefix = "";
 	if (wrap == 0)
@@ -164,7 +166,27 @@ bool OSSLAES::wrapUnwrapKey(const SymmetricKey* key, const SymWrap::Type mode, c
 	}
 	EVP_CIPHER_CTX_set_flags(pWrapCTX, EVP_CIPHER_CTX_FLAG_WRAP_ALLOW);
 
-	int rv = EVP_CipherInit_ex(pWrapCTX, cipher, NULL, (unsigned char*) key->getKeyBits().const_byte_str(), NULL, wrap);
+	// For RFC 5649 the EVP IV is the 4-byte first half of the AIV; a NULL
+	// IV selects the default AIV prefix A65959A6. Other modes take no IV.
+	const unsigned char* ivPtr = NULL;
+	if (mode == SymWrap::AES_KEYWRAP_KWP && iv.size() != 0)
+	{
+		if (iv.size() != 4)
+		{
+			ERROR_MSG("Invalid AES key wrap KWP IV length (%d bytes)", (int)iv.size());
+			EVP_CIPHER_CTX_free(pWrapCTX);
+			return false;
+		}
+		ivPtr = iv.const_byte_str();
+	}
+	else if (iv.size() != 0)
+	{
+		ERROR_MSG("IV is only supported for AES key wrap KWP");
+		EVP_CIPHER_CTX_free(pWrapCTX);
+		return false;
+	}
+
+	int rv = EVP_CipherInit_ex(pWrapCTX, cipher, NULL, (unsigned char*) key->getKeyBits().const_byte_str(), ivPtr, wrap);
 	if (rv)
 		// Padding is handled by cipher mode separately
 		rv = EVP_CIPHER_CTX_set_padding(pWrapCTX, 0);

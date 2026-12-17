@@ -35,14 +35,14 @@
 #include <algorithm>
 #include "odd.h"
 
-bool BotanDES::wrapKey(const SymmetricKey* /*key*/, const SymWrap::Type /*mode*/, const ByteString& /*in*/, ByteString& /*out*/)
+bool BotanDES::wrapKey(const SymmetricKey* /*key*/, const SymWrap::Type /*mode*/, const ByteString& /*in*/, ByteString& /*out*/, const ByteString& /*iv*/)
 {
 	ERROR_MSG("DES does not support key wrapping");
 
 	return false;
 }
 
-bool BotanDES::unwrapKey(const SymmetricKey* /*key*/, const SymWrap::Type /*mode*/, const ByteString& /*in*/, ByteString& /*out*/)
+bool BotanDES::unwrapKey(const SymmetricKey* /*key*/, const SymWrap::Type /*mode*/, const ByteString& /*in*/, ByteString& /*out*/, const ByteString& /*iv*/)
 {
 	ERROR_MSG("DES does not support key unwrapping");
 

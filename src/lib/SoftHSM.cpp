@@ -906,6 +906,7 @@ void SoftHSM::prepareSupportedMechanisms(std::map<std::string, CK_MECHANISM_TYPE
 	t["CKM_AES_KEY_WRAP"]		= CKM_AES_KEY_WRAP;
 #ifdef HAVE_AES_KEY_WRAP_PAD
 	t["CKM_AES_KEY_WRAP_PAD"]	= CKM_AES_KEY_WRAP_PAD;
+	t["CKM_AES_KEY_WRAP_KWP"]	= CKM_AES_KEY_WRAP_KWP;
 #endif
 	t["CKM_AES_ECB_ENCRYPT_DATA"]	= CKM_AES_ECB_ENCRYPT_DATA;
 	t["CKM_AES_CBC_ENCRYPT_DATA"]	= CKM_AES_CBC_ENCRYPT_DATA;
@@ -1412,6 +1413,11 @@ CK_RV SoftHSM::C_GetMechanismInfo(CK_SLOT_ID slotID, CK_MECHANISM_TYPE type, CK_
 			pInfo->ulMinKeySize = 1;
 			pInfo->ulMaxKeySize = 0x80000000;
 			pInfo->flags = CKF_WRAP | CKF_UNWRAP;
+			break;
+		case CKM_AES_KEY_WRAP_KWP:
+			pInfo->ulMinKeySize = 1;
+			pInfo->ulMaxKeySize = 0x80000000;
+			pInfo->flags = CKF_ENCRYPT | CKF_DECRYPT | CKF_WRAP | CKF_UNWRAP;
 			break;
 #endif
 		case CKM_RSA_AES_KEY_WRAP:
@@ -2468,10 +2474,31 @@ static bool isSymMechanism(CK_MECHANISM_PTR pMechanism)
 		case CKM_AES_CBC_PAD:
 		case CKM_AES_CTR:
 		case CKM_AES_GCM:
+#ifdef HAVE_AES_KEY_WRAP_PAD
+		case CKM_AES_KEY_WRAP_KWP:
+#endif
 			return true;
 		default:
 			return false;
 	}
+}
+
+// CKM_AES_KEY_WRAP_KWP takes an optional 4-byte parameter: the first
+// half of the RFC 5649 alternative initial value (AIV). A NULL
+// parameter selects the default AIV prefix. On success iv holds the
+// 4-byte prefix, or is empty for the default.
+static CK_RV checkAesKeyWrapKwpParam(CK_MECHANISM_PTR pMechanism, ByteString& iv)
+{
+	iv.wipe();
+	if (pMechanism->pParameter == NULL_PTR && pMechanism->ulParameterLen == 0)
+		return CKR_OK;
+	if (pMechanism->pParameter != NULL_PTR && pMechanism->ulParameterLen == 4)
+	{
+		iv.resize(4);
+		memcpy(&iv[0], pMechanism->pParameter, 4);
+		return CKR_OK;
+	}
+	return CKR_MECHANISM_PARAM_INVALID;
 }
 
 // SymAlgorithm version of C_EncryptInit
@@ -2529,6 +2556,8 @@ CK_RV SoftHSM::SymEncryptInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMech
 	size_t counterBits = 0;
 	ByteString aad;
 	size_t tagBytes = 0;
+	SymWrap::Type wrapMode = SymWrap::Unknown;
+	ByteString wrapIV;
 	switch(pMechanism->mechanism) {
 #ifndef WITH_FIPS
 		case CKM_DES_ECB:
@@ -2700,6 +2729,19 @@ CK_RV SoftHSM::SymEncryptInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMech
 			}
 			tagBytes = tagBytes / 8;
 			break;
+#ifdef HAVE_AES_KEY_WRAP_PAD
+		case CKM_AES_KEY_WRAP_KWP:
+			if (keyType != CKK_AES)
+				return CKR_KEY_TYPE_INCONSISTENT;
+			algo = SymAlgo::AES;
+			wrapMode = SymWrap::AES_KEYWRAP_KWP;
+			{
+				CK_RV rvParam = checkAesKeyWrapKwpParam(pMechanism, wrapIV);
+				if (rvParam != CKR_OK)
+					return rvParam;
+			}
+			break;
+#endif
 		default:
 			return CKR_MECHANISM_INVALID;
 	}
@@ -2718,8 +2760,10 @@ CK_RV SoftHSM::SymEncryptInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMech
 	// adjust key bit length
 	secretkey->setBitLen(secretkey->getKeyBits().size() * bb);
 
-	// Initialize encryption
-	if (!cipher->encryptInit(secretkey, mode, iv, padding, counterBits, aad, tagBytes))
+	// Initialize encryption. Key wrap is a single-part operation on the
+	// whole input, so there is no streaming cipher state to initialise.
+	if (wrapMode == SymWrap::Unknown &&
+	    !cipher->encryptInit(secretkey, mode, iv, padding, counterBits, aad, tagBytes))
 	{
 		cipher->recycleKey(secretkey);
 		CryptoFactory::i()->recycleSymmetricAlgorithm(cipher);
@@ -2728,9 +2772,11 @@ CK_RV SoftHSM::SymEncryptInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMech
 
 	session->setOpType(SESSION_OP_ENCRYPT);
 	session->setSymmetricCryptoOp(cipher);
-	session->setAllowMultiPartOp(true);
+	session->setAllowMultiPartOp(wrapMode == SymWrap::Unknown);
 	session->setAllowSinglePartOp(true);
 	session->setSymmetricKey(secretkey);
+	session->setWrapMode(wrapMode);
+	session->setWrapIV(wrapIV);
 
 	return CKR_OK;
 }
@@ -2884,6 +2930,40 @@ static CK_RV SymEncrypt(Session* session, CK_BYTE_PTR pData, CK_ULONG ulDataLen,
 	{
 		session->resetOp();
 		return CKR_OPERATION_NOT_INITIALIZED;
+	}
+
+	if (session->getWrapMode() != SymWrap::Unknown)
+	{
+		// RFC 5649 key wrap with padding: any non-empty input length,
+		// output is the input padded to a multiple of 8 plus 8 bytes.
+		if (ulDataLen == 0)
+		{
+			session->resetOp();
+			return CKR_DATA_LEN_RANGE;
+		}
+		CK_ULONG wrappedLen = ((ulDataLen + 7) & ~CK_ULONG(7)) + 8;
+		if (pEncryptedData == NULL_PTR)
+		{
+			*pulEncryptedDataLen = wrappedLen;
+			return CKR_OK;
+		}
+		if (*pulEncryptedDataLen < wrappedLen)
+		{
+			*pulEncryptedDataLen = wrappedLen;
+			return CKR_BUFFER_TOO_SMALL;
+		}
+		ByteString data(pData, ulDataLen);
+		ByteString wrapped;
+		if (!cipher->wrapKey(session->getSymmetricKey(), session->getWrapMode(),
+				     data, wrapped, session->getWrapIV()))
+		{
+			session->resetOp();
+			return CKR_GENERAL_ERROR;
+		}
+		memcpy(pEncryptedData, wrapped.byte_str(), wrapped.size());
+		*pulEncryptedDataLen = wrapped.size();
+		session->resetOp();
+		return CKR_OK;
 	}
 
 	// Check data size
@@ -3307,6 +3387,8 @@ CK_RV SoftHSM::SymDecryptInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMech
 	size_t counterBits = 0;
 	ByteString aad;
 	size_t tagBytes = 0;
+	SymWrap::Type wrapMode = SymWrap::Unknown;
+	ByteString wrapIV;
 	switch(pMechanism->mechanism) {
 #ifndef WITH_FIPS
 		case CKM_DES_ECB:
@@ -3478,6 +3560,19 @@ CK_RV SoftHSM::SymDecryptInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMech
 			}
 			tagBytes = tagBytes / 8;
 			break;
+#ifdef HAVE_AES_KEY_WRAP_PAD
+		case CKM_AES_KEY_WRAP_KWP:
+			if (keyType != CKK_AES)
+				return CKR_KEY_TYPE_INCONSISTENT;
+			algo = SymAlgo::AES;
+			wrapMode = SymWrap::AES_KEYWRAP_KWP;
+			{
+				CK_RV rvParam = checkAesKeyWrapKwpParam(pMechanism, wrapIV);
+				if (rvParam != CKR_OK)
+					return rvParam;
+			}
+			break;
+#endif
 		default:
 			return CKR_MECHANISM_INVALID;
 	}
@@ -3496,8 +3591,10 @@ CK_RV SoftHSM::SymDecryptInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMech
 	// adjust key bit length
 	secretkey->setBitLen(secretkey->getKeyBits().size() * bb);
 
-	// Initialize decryption
-	if (!cipher->decryptInit(secretkey, mode, iv, padding, counterBits, aad, tagBytes))
+	// Initialize decryption. Key wrap is a single-part operation on the
+	// whole input, so there is no streaming cipher state to initialise.
+	if (wrapMode == SymWrap::Unknown &&
+	    !cipher->decryptInit(secretkey, mode, iv, padding, counterBits, aad, tagBytes))
 	{
 		cipher->recycleKey(secretkey);
 		CryptoFactory::i()->recycleSymmetricAlgorithm(cipher);
@@ -3506,9 +3603,11 @@ CK_RV SoftHSM::SymDecryptInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMech
 
 	session->setOpType(SESSION_OP_DECRYPT);
 	session->setSymmetricCryptoOp(cipher);
-	session->setAllowMultiPartOp(true);
+	session->setAllowMultiPartOp(wrapMode == SymWrap::Unknown);
 	session->setAllowSinglePartOp(true);
 	session->setSymmetricKey(secretkey);
+	session->setWrapMode(wrapMode);
+	session->setWrapIV(wrapIV);
 
 	return CKR_OK;
 }
@@ -3667,6 +3766,39 @@ static CK_RV SymDecrypt(Session* session, CK_BYTE_PTR pEncryptedData, CK_ULONG u
 	{
 		session->resetOp();
 		return CKR_OPERATION_NOT_INITIALIZED;
+	}
+
+	if (session->getWrapMode() != SymWrap::Unknown)
+	{
+		// RFC 5649 wrapped data is at least 16 bytes and a multiple of 8;
+		// the plaintext is at most 8 bytes shorter.
+		if (ulEncryptedDataLen < 16 || (ulEncryptedDataLen % 8) != 0)
+		{
+			session->resetOp();
+			return CKR_ENCRYPTED_DATA_LEN_RANGE;
+		}
+		if (pData == NULL_PTR)
+		{
+			*pulDataLen = ulEncryptedDataLen - 8;
+			return CKR_OK;
+		}
+		ByteString encryptedData(pEncryptedData, ulEncryptedDataLen);
+		ByteString data;
+		if (!cipher->unwrapKey(session->getSymmetricKey(), session->getWrapMode(),
+				       encryptedData, data, session->getWrapIV()))
+		{
+			session->resetOp();
+			return CKR_ENCRYPTED_DATA_INVALID;
+		}
+		if (*pulDataLen < data.size())
+		{
+			*pulDataLen = data.size();
+			return CKR_BUFFER_TOO_SMALL;
+		}
+		memcpy(pData, data.byte_str(), data.size());
+		*pulDataLen = data.size();
+		session->resetOp();
+		return CKR_OK;
 	}
 
 	// Check encrypted data size
@@ -7535,6 +7667,10 @@ CK_RV SoftHSM::WrapKeySym
 			algo = SymAlgo::AES;
 			mode = SymWrap::AES_KEYWRAP_PAD;
 			break;
+		case CKM_AES_KEY_WRAP_KWP:
+			algo = SymAlgo::AES;
+			mode = SymWrap::AES_KEYWRAP_KWP;
+			break;
 #endif
 		case CKM_AES_CBC:
 			blocksize = 16;
@@ -7610,7 +7746,18 @@ CK_RV SoftHSM::WrapKeySym
 			break;
 		default:
 			// Wrap the key
-			if (!cipher->wrapKey(wrappingkey, mode, keydata, wrapped))
+			ByteString wrapIV;
+			if (pMechanism->mechanism == CKM_AES_KEY_WRAP_KWP)
+			{
+				CK_RV rvParam = checkAesKeyWrapKwpParam(pMechanism, wrapIV);
+				if (rvParam != CKR_OK)
+				{
+					cipher->recycleKey(wrappingkey);
+					CryptoFactory::i()->recycleSymmetricAlgorithm(cipher);
+					return rvParam;
+				}
+			}
+			if (!cipher->wrapKey(wrappingkey, mode, keydata, wrapped, wrapIV))
 			{
 				cipher->recycleKey(wrappingkey);
 				CryptoFactory::i()->recycleSymmetricAlgorithm(cipher);
@@ -7865,6 +8012,16 @@ CK_RV SoftHSM::C_WrapKey
                             pMechanism->ulParameterLen != 0)
 				return CKR_ARGUMENTS_BAD;
 			break;
+#ifdef HAVE_AES_KEY_WRAP_PAD
+		case CKM_AES_KEY_WRAP_KWP:
+			{
+				ByteString wrapIV;
+				rv = checkAesKeyWrapKwpParam(pMechanism, wrapIV);
+				if (rv != CKR_OK)
+					return rv;
+			}
+			break;
+#endif
 		case CKM_RSA_PKCS_OAEP:
 			rv = MechParamCheckRSAPKCSOAEP(pMechanism);
 			if (rv != CKR_OK)
@@ -7907,14 +8064,14 @@ CK_RV SoftHSM::C_WrapKey
 	}
 
 	// Check wrapping key class and type
-	if ((pMechanism->mechanism == CKM_AES_KEY_WRAP || pMechanism->mechanism == CKM_AES_KEY_WRAP_PAD) && wrapKey->getUnsignedLongValue(CKA_CLASS, CKO_VENDOR_DEFINED) != CKO_SECRET_KEY)
+	if ((pMechanism->mechanism == CKM_AES_KEY_WRAP || pMechanism->mechanism == CKM_AES_KEY_WRAP_PAD || pMechanism->mechanism == CKM_AES_KEY_WRAP_KWP) && wrapKey->getUnsignedLongValue(CKA_CLASS, CKO_VENDOR_DEFINED) != CKO_SECRET_KEY)
 		return CKR_WRAPPING_KEY_TYPE_INCONSISTENT;
 	if ((pMechanism->mechanism == CKM_RSA_PKCS || pMechanism->mechanism == CKM_RSA_PKCS_OAEP || pMechanism->mechanism == CKM_RSA_AES_KEY_WRAP) &&
 		wrapKey->getUnsignedLongValue(CKA_CLASS, CKO_VENDOR_DEFINED) != CKO_PUBLIC_KEY)
 		return CKR_WRAPPING_KEY_TYPE_INCONSISTENT;
 	if (pMechanism->mechanism == CKM_AES_KEY_WRAP && wrapKey->getUnsignedLongValue(CKA_KEY_TYPE, CKK_VENDOR_DEFINED) != CKK_AES)
 		return CKR_WRAPPING_KEY_TYPE_INCONSISTENT;
-	if (pMechanism->mechanism == CKM_AES_KEY_WRAP_PAD && wrapKey->getUnsignedLongValue(CKA_KEY_TYPE, CKK_VENDOR_DEFINED) != CKK_AES)
+	if ((pMechanism->mechanism == CKM_AES_KEY_WRAP_PAD || pMechanism->mechanism == CKM_AES_KEY_WRAP_KWP) && wrapKey->getUnsignedLongValue(CKA_KEY_TYPE, CKK_VENDOR_DEFINED) != CKK_AES)
 		return CKR_WRAPPING_KEY_TYPE_INCONSISTENT;
 	if ((pMechanism->mechanism == CKM_RSA_PKCS || pMechanism->mechanism == CKM_RSA_PKCS_OAEP || pMechanism->mechanism == CKM_RSA_AES_KEY_WRAP) &&
 		wrapKey->getUnsignedLongValue(CKA_KEY_TYPE, CKK_VENDOR_DEFINED) != CKK_RSA)
@@ -8179,6 +8336,10 @@ CK_RV SoftHSM::UnwrapKeySym
 			algo = SymAlgo::AES;
 			mode = SymWrap::AES_KEYWRAP_PAD;
 			break;
+		case CKM_AES_KEY_WRAP_KWP:
+			algo = SymAlgo::AES;
+			mode = SymWrap::AES_KEYWRAP_KWP;
+			break;
 #endif
 	        case CKM_AES_CBC:
 	        case CKM_AES_CBC_PAD:
@@ -8280,7 +8441,10 @@ CK_RV SoftHSM::UnwrapKeySym
 	default:
 		// Unwrap the key
 		rv = CKR_OK;
-		if (!cipher->unwrapKey(unwrappingkey, mode, wrapped, keydata))
+		ByteString wrapIV;
+		if (pMechanism->mechanism == CKM_AES_KEY_WRAP_KWP)
+			rv = checkAesKeyWrapKwpParam(pMechanism, wrapIV);
+		if (rv == CKR_OK && !cipher->unwrapKey(unwrappingkey, mode, wrapped, keydata, wrapIV))
 			rv = CKR_GENERAL_ERROR;
 	}
 
@@ -8559,6 +8723,16 @@ CK_RV SoftHSM::C_UnwrapKey
                             pMechanism->ulParameterLen != 0)
 				return CKR_ARGUMENTS_BAD;
 			break;
+		case CKM_AES_KEY_WRAP_KWP:
+			if ((ulWrappedKeyLen < 16) || ((ulWrappedKeyLen % 8) != 0))
+				return CKR_WRAPPED_KEY_LEN_RANGE;
+			{
+				ByteString wrapIV;
+				rv = checkAesKeyWrapKwpParam(pMechanism, wrapIV);
+				if (rv != CKR_OK)
+					return rv;
+			}
+			break;
 #endif
 		case CKM_RSA_PKCS:
 			// Input length checks needs to be done later when unwrapping key is known
@@ -8615,11 +8789,11 @@ CK_RV SoftHSM::C_UnwrapKey
 	}
 
 	// Check unwrapping key class and type
-	if ((pMechanism->mechanism == CKM_AES_KEY_WRAP || pMechanism->mechanism == CKM_AES_KEY_WRAP_PAD) && unwrapKey->getUnsignedLongValue(CKA_CLASS, CKO_VENDOR_DEFINED) != CKO_SECRET_KEY)
+	if ((pMechanism->mechanism == CKM_AES_KEY_WRAP || pMechanism->mechanism == CKM_AES_KEY_WRAP_PAD || pMechanism->mechanism == CKM_AES_KEY_WRAP_KWP) && unwrapKey->getUnsignedLongValue(CKA_CLASS, CKO_VENDOR_DEFINED) != CKO_SECRET_KEY)
 		return CKR_UNWRAPPING_KEY_TYPE_INCONSISTENT;
 	if (pMechanism->mechanism == CKM_AES_KEY_WRAP && unwrapKey->getUnsignedLongValue(CKA_KEY_TYPE, CKK_VENDOR_DEFINED) != CKK_AES)
 		return CKR_UNWRAPPING_KEY_TYPE_INCONSISTENT;
-	if (pMechanism->mechanism == CKM_AES_KEY_WRAP_PAD && unwrapKey->getUnsignedLongValue(CKA_KEY_TYPE, CKK_VENDOR_DEFINED) != CKK_AES)
+	if ((pMechanism->mechanism == CKM_AES_KEY_WRAP_PAD || pMechanism->mechanism == CKM_AES_KEY_WRAP_KWP) && unwrapKey->getUnsignedLongValue(CKA_KEY_TYPE, CKK_VENDOR_DEFINED) != CKK_AES)
 		return CKR_UNWRAPPING_KEY_TYPE_INCONSISTENT;
 	if ((pMechanism->mechanism == CKM_RSA_PKCS || pMechanism->mechanism == CKM_RSA_PKCS_OAEP || pMechanism->mechanism == CKM_RSA_AES_KEY_WRAP) &&
 		unwrapKey->getUnsignedLongValue(CKA_CLASS, CKO_VENDOR_DEFINED) != CKO_PRIVATE_KEY)
