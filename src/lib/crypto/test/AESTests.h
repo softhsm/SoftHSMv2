@@ -49,6 +49,7 @@ class AESTests : public CppUnit::TestFixture
 #endif
 #ifdef HAVE_AES_KEY_WRAP_PAD
 	CPPUNIT_TEST(testWrapPad);
+	CPPUNIT_TEST(testWrapKwp);
 #endif
 	CPPUNIT_TEST_SUITE_END();
 
@@ -60,6 +61,7 @@ public:
 	void testGCM();
 	void testWrapWoPad();
 	void testWrapPad();
+	void testWrapKwp();
 
 	void setUp();
 	void tearDown();

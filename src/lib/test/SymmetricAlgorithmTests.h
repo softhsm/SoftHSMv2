@@ -47,6 +47,9 @@ class SymmetricAlgorithmTests : public TestsBase
 #ifdef HAVE_AES_KEY_WRAP
 	CPPUNIT_TEST(testAesWrapUnwrap);
 #endif
+#ifdef HAVE_AES_KEY_WRAP_PAD
+	CPPUNIT_TEST(testAesKeyWrapKwp);
+#endif
 	CPPUNIT_TEST(testAesUnwrapEmptyCbcPad);
 	CPPUNIT_TEST(testNullTemplate);
 	CPPUNIT_TEST(testNonModifiableDesKeyGeneration);
@@ -64,6 +67,7 @@ public:
 	void testAesEncryptDecrypt();
 	void testDesEncryptDecrypt();
 	void testAesWrapUnwrap();
+	void testAesKeyWrapKwp();
 	void testAesUnwrapEmptyCbcPad();
 	void testDesWrapUnwrap();
 	void testNullTemplate();

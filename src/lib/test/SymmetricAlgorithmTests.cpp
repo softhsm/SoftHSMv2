@@ -1095,7 +1095,7 @@ void SymmetricAlgorithmTests::aesWrapUnwrapGeneric(CK_MECHANISM_TYPE mechanismTy
 	CK_KEY_TYPE genKeyType = CKK_GENERIC_SECRET;
 	CK_BYTE keyPtr[128];
 	CK_ULONG keyLen =
-		mechanismType == CKM_AES_KEY_WRAP_PAD ? 125UL : 128UL;
+		(mechanismType == CKM_AES_KEY_WRAP_PAD || mechanismType == CKM_AES_KEY_WRAP_KWP) ? 125UL : 128UL;
 
 	CK_RV rv;
 	CK_BYTE ivPtr[16];
@@ -1129,7 +1129,7 @@ void SymmetricAlgorithmTests::aesWrapUnwrapGeneric(CK_MECHANISM_TYPE mechanismTy
 	CK_ULONG wrappedLen = 0UL;
 	CK_ULONG zero = 0UL;
 	CK_ULONG rndKeyLen = keyLen;
-	if (mechanismType == CKM_AES_KEY_WRAP_PAD)
+	if (mechanismType == CKM_AES_KEY_WRAP_PAD || mechanismType == CKM_AES_KEY_WRAP_KWP)
 		rndKeyLen =  (keyLen + 7) & ~7;
 	rv = CRYPTOKI_F_PTR( C_WrapKey(hSession, &mechanism, hKey, hSecret, wrappedPtr, &wrappedLen) );
 	CPPUNIT_ASSERT(rv == CKR_KEY_UNEXTRACTABLE);
@@ -1148,7 +1148,7 @@ void SymmetricAlgorithmTests::aesWrapUnwrapGeneric(CK_MECHANISM_TYPE mechanismTy
 	CPPUNIT_ASSERT(rv == CKR_OK);
 
 	auto wrapOverhead = [mechanismType]() {
-		if (mechanismType == CKM_AES_KEY_WRAP || mechanismType == CKM_AES_KEY_WRAP_PAD)
+		if (mechanismType == CKM_AES_KEY_WRAP || mechanismType == CKM_AES_KEY_WRAP_PAD || mechanismType == CKM_AES_KEY_WRAP_KWP)
 			return 8;
 		else if (mechanismType == CKM_AES_CBC)
 			return 0;  // No padding overhead for CKM_AES_CBC
@@ -1277,7 +1277,7 @@ void SymmetricAlgorithmTests::aesWrapUnwrapNonModifiableGeneric(CK_MECHANISM_TYP
 	CK_KEY_TYPE genKeyType = CKK_GENERIC_SECRET;
 	CK_BYTE keyPtr[128];
 	CK_ULONG keyLen =
-		mechanismType == CKM_AES_KEY_WRAP_PAD ? 125UL : 128UL;
+		(mechanismType == CKM_AES_KEY_WRAP_PAD || mechanismType == CKM_AES_KEY_WRAP_KWP) ? 125UL : 128UL;
 
 	CK_RV rv;
 	CK_BYTE ivPtr[16];
@@ -1311,7 +1311,7 @@ void SymmetricAlgorithmTests::aesWrapUnwrapNonModifiableGeneric(CK_MECHANISM_TYP
 	CK_ULONG wrappedLen = 0UL;
 	CK_ULONG zero = 0UL;
 	CK_ULONG rndKeyLen = keyLen;
-	if (mechanismType == CKM_AES_KEY_WRAP_PAD)
+	if (mechanismType == CKM_AES_KEY_WRAP_PAD || mechanismType == CKM_AES_KEY_WRAP_KWP)
 		rndKeyLen =  (keyLen + 7) & ~7;
 	rv = CRYPTOKI_F_PTR( C_WrapKey(hSession, &mechanism, hKey, hSecret, wrappedPtr, &wrappedLen) );
 	CPPUNIT_ASSERT(rv == CKR_KEY_UNEXTRACTABLE);
@@ -1330,7 +1330,7 @@ void SymmetricAlgorithmTests::aesWrapUnwrapNonModifiableGeneric(CK_MECHANISM_TYP
 	CPPUNIT_ASSERT(rv == CKR_OK);
 
 	auto wrapOverhead = [mechanismType]() {
-		if (mechanismType == CKM_AES_KEY_WRAP || mechanismType == CKM_AES_KEY_WRAP_PAD)
+		if (mechanismType == CKM_AES_KEY_WRAP || mechanismType == CKM_AES_KEY_WRAP_PAD || mechanismType == CKM_AES_KEY_WRAP_KWP)
 			return 8;
 		else if (mechanismType == CKM_AES_CBC)
 			return 0;  // No padding overhead for CKM_AES_CBC
@@ -1942,6 +1942,291 @@ void SymmetricAlgorithmTests::testAesWrapUnwrap()
 		unwrapKnownKey(hSession, wrapped);
 	}
 }
+
+#ifdef HAVE_AES_KEY_WRAP_PAD
+void SymmetricAlgorithmTests::testAesKeyWrapKwp()
+{
+	CK_RV rv;
+	CK_SESSION_HANDLE hSession;
+
+	CRYPTOKI_F_PTR( C_Finalize(NULL_PTR) );
+	rv = CRYPTOKI_F_PTR( C_Initialize(NULL_PTR) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	rv = CRYPTOKI_F_PTR( C_OpenSession(m_initializedTokenSlotID, CKF_SERIAL_SESSION | CKF_RW_SESSION, NULL_PTR, NULL_PTR, &hSession) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	rv = CRYPTOKI_F_PTR( C_Login(hSession, CKU_USER, m_userPin1, m_userPin1Length) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	// The mechanism is listed and advertises encrypt/decrypt/wrap/unwrap.
+	CK_ULONG mechCount = 0;
+	rv = CRYPTOKI_F_PTR( C_GetMechanismList(m_initializedTokenSlotID, NULL_PTR, &mechCount) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	std::vector<CK_MECHANISM_TYPE> mechList(mechCount);
+	rv = CRYPTOKI_F_PTR( C_GetMechanismList(m_initializedTokenSlotID, mechList.data(), &mechCount) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	bool found = false;
+	for (CK_ULONG i = 0; i < mechCount; i++)
+		if (mechList[i] == CKM_AES_KEY_WRAP_KWP)
+			found = true;
+	CPPUNIT_ASSERT(found);
+
+	CK_MECHANISM_INFO mechInfo;
+	rv = CRYPTOKI_F_PTR( C_GetMechanismInfo(m_initializedTokenSlotID, CKM_AES_KEY_WRAP_KWP, &mechInfo) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	CPPUNIT_ASSERT((mechInfo.flags & CKF_ENCRYPT) != 0);
+	CPPUNIT_ASSERT((mechInfo.flags & CKF_DECRYPT) != 0);
+	CPPUNIT_ASSERT((mechInfo.flags & CKF_WRAP) != 0);
+	CPPUNIT_ASSERT((mechInfo.flags & CKF_UNWRAP) != 0);
+
+	// Import a known AES wrapping key usable for every operation.
+	CK_BBOOL bTrue = CK_TRUE;
+	CK_BBOOL bFalse = CK_FALSE;
+	CK_OBJECT_CLASS secretClass = CKO_SECRET_KEY;
+	CK_KEY_TYPE aesKeyType = CKK_AES;
+	CK_BYTE kekValue[16];
+	for (int i = 0; i < 16; i++)
+		kekValue[i] = (CK_BYTE)i;
+	CK_ATTRIBUTE kekAttribs[] = {
+		{ CKA_CLASS, &secretClass, sizeof(secretClass) },
+		{ CKA_KEY_TYPE, &aesKeyType, sizeof(aesKeyType) },
+		{ CKA_TOKEN, &bFalse, sizeof(bFalse) },
+		{ CKA_PRIVATE, &bTrue, sizeof(bTrue) },
+		{ CKA_ENCRYPT, &bTrue, sizeof(bTrue) },
+		{ CKA_DECRYPT, &bTrue, sizeof(bTrue) },
+		{ CKA_WRAP, &bTrue, sizeof(bTrue) },
+		{ CKA_UNWRAP, &bTrue, sizeof(bTrue) },
+		{ CKA_VALUE, kekValue, sizeof(kekValue) }
+	};
+	CK_OBJECT_HANDLE hKey = CK_INVALID_HANDLE;
+	rv = CRYPTOKI_F_PTR( C_CreateObject(hSession, kekAttribs, sizeof(kekAttribs)/sizeof(CK_ATTRIBUTE), &hKey) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	CPPUNIT_ASSERT(hKey != CK_INVALID_HANDLE);
+
+	// Wrap/unwrap of arbitrary-length secrets and RSA keys, default IV.
+	aesWrapUnwrapGeneric(CKM_AES_KEY_WRAP_KWP, hSession, hKey);
+	aesWrapUnwrapRsa(CKM_AES_KEY_WRAP_KWP, hSession, hKey);
+
+	CK_BYTE iv[4] = { 0x01, 0x02, 0x03, 0x04 };
+	CK_MECHANISM kwpMech = { CKM_AES_KEY_WRAP_KWP, iv, sizeof(iv) };
+	CK_MECHANISM kwpNullMech = { CKM_AES_KEY_WRAP_KWP, NULL_PTR, 0 };
+	CK_MECHANISM padMech = { CKM_AES_KEY_WRAP_PAD, NULL_PTR, 0 };
+
+	// Single-part encrypt/decrypt at boundary lengths, custom and
+	// default IV. Multi-part operation must be rejected.
+	const CK_ULONG lengths[] = { 1, 7, 8, 9, 20, 31 };
+	for (CK_ULONG len : lengths)
+	{
+		CK_BYTE plain[32];
+		for (CK_ULONG i = 0; i < len; i++)
+			plain[i] = (CK_BYTE)(i * 7 + 1);
+
+		for (int useIv = 0; useIv < 2; useIv++)
+		{
+			CK_MECHANISM_PTR mech = useIv ? &kwpMech : &kwpNullMech;
+			CK_BYTE cipher[64];
+			CK_ULONG cipherLen = sizeof(cipher);
+
+			rv = CRYPTOKI_F_PTR( C_EncryptInit(hSession, mech, hKey) );
+			CPPUNIT_ASSERT(rv == CKR_OK);
+			CK_ULONG queryLen = 0;
+			rv = CRYPTOKI_F_PTR( C_Encrypt(hSession, plain, len, NULL_PTR, &queryLen) );
+			CPPUNIT_ASSERT(rv == CKR_OK);
+			CPPUNIT_ASSERT(queryLen == ((len + 7) & ~CK_ULONG(7)) + 8);
+			rv = CRYPTOKI_F_PTR( C_Encrypt(hSession, plain, len, cipher, &cipherLen) );
+			CPPUNIT_ASSERT(rv == CKR_OK);
+			CPPUNIT_ASSERT(cipherLen == queryLen);
+
+			CK_BYTE recovered[64];
+			CK_ULONG recoveredLen = sizeof(recovered);
+			rv = CRYPTOKI_F_PTR( C_DecryptInit(hSession, mech, hKey) );
+			CPPUNIT_ASSERT(rv == CKR_OK);
+			rv = CRYPTOKI_F_PTR( C_Decrypt(hSession, cipher, cipherLen, recovered, &recoveredLen) );
+			CPPUNIT_ASSERT(rv == CKR_OK);
+			CPPUNIT_ASSERT(recoveredLen == len);
+			CPPUNIT_ASSERT(memcmp(recovered, plain, len) == 0);
+		}
+	}
+
+	// Known-answer: "hello world!" under the imported key with IV
+	// 01020304, and the relationship to the existing PAD mechanism.
+	// SoftHSM's CKM_AES_KEY_WRAP_PAD already implements RFC 5649 with
+	// the default AIV, so KWP with a NULL parameter must match PAD
+	// byte for byte, while a custom IV must differ (issue #726).
+	CK_BYTE hello[] = "hello world!";
+	CK_ULONG helloLen = sizeof(hello) - 1;
+	CK_BYTE kwpCipher[64], kwpNullCipher[64], padCipher[64];
+	CK_ULONG kwpCipherLen = sizeof(kwpCipher);
+	CK_ULONG kwpNullCipherLen = sizeof(kwpNullCipher);
+	CK_ULONG padCipherLen = sizeof(padCipher);
+
+	rv = CRYPTOKI_F_PTR( C_EncryptInit(hSession, &kwpMech, hKey) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	// Multi-part encryption is not supported for key wrap.
+	CK_BYTE part[64];
+	CK_ULONG partLen = sizeof(part);
+	rv = CRYPTOKI_F_PTR( C_EncryptUpdate(hSession, hello, helloLen, part, &partLen) );
+	CPPUNIT_ASSERT(rv != CKR_OK);
+
+	rv = CRYPTOKI_F_PTR( C_EncryptInit(hSession, &kwpMech, hKey) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	rv = CRYPTOKI_F_PTR( C_Encrypt(hSession, hello, helloLen, kwpCipher, &kwpCipherLen) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	const CK_BYTE expected[] = {
+		0x19, 0xcc, 0x7b, 0x80, 0x94, 0xce, 0xd7, 0x2b,
+		0x4b, 0x7c, 0x1c, 0xb2, 0xd6, 0x75, 0x8a, 0xc7,
+		0x91, 0x86, 0x5b, 0x66, 0x06, 0xf1, 0xf8, 0xbb
+	};
+	CPPUNIT_ASSERT(kwpCipherLen == sizeof(expected));
+	CPPUNIT_ASSERT(memcmp(kwpCipher, expected, sizeof(expected)) == 0);
+
+	rv = CRYPTOKI_F_PTR( C_EncryptInit(hSession, &kwpNullMech, hKey) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	rv = CRYPTOKI_F_PTR( C_Encrypt(hSession, hello, helloLen, kwpNullCipher, &kwpNullCipherLen) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	// PAD has no encrypt operation; compare through wrap of a secret
+	// holding the same bytes instead.
+	CK_KEY_TYPE genKeyType = CKK_GENERIC_SECRET;
+	CK_ATTRIBUTE secretAttribs[] = {
+		{ CKA_CLASS, &secretClass, sizeof(secretClass) },
+		{ CKA_KEY_TYPE, &genKeyType, sizeof(genKeyType) },
+		{ CKA_TOKEN, &bFalse, sizeof(bFalse) },
+		{ CKA_PRIVATE, &bTrue, sizeof(bTrue) },
+		{ CKA_EXTRACTABLE, &bTrue, sizeof(bTrue) },
+		{ CKA_SENSITIVE, &bFalse, sizeof(bFalse) },
+		{ CKA_VALUE, hello, helloLen }
+	};
+	CK_OBJECT_HANDLE hSecret = CK_INVALID_HANDLE;
+	rv = CRYPTOKI_F_PTR( C_CreateObject(hSession, secretAttribs, sizeof(secretAttribs)/sizeof(CK_ATTRIBUTE), &hSecret) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	rv = CRYPTOKI_F_PTR( C_WrapKey(hSession, &padMech, hKey, hSecret, padCipher, &padCipherLen) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	CPPUNIT_ASSERT(padCipherLen == kwpNullCipherLen);
+	CPPUNIT_ASSERT(memcmp(padCipher, kwpNullCipher, padCipherLen) == 0);
+	CPPUNIT_ASSERT(memcmp(padCipher, kwpCipher, padCipherLen) != 0);
+
+	// Wrap with a custom IV, unwrap with the same IV; the default IV
+	// must fail to unwrap it.
+	CK_BYTE wrapped[64];
+	CK_ULONG wrappedLen = sizeof(wrapped);
+	rv = CRYPTOKI_F_PTR( C_WrapKey(hSession, &kwpMech, hKey, hSecret, wrapped, &wrappedLen) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	CPPUNIT_ASSERT(wrappedLen == kwpCipherLen);
+	CPPUNIT_ASSERT(memcmp(wrapped, kwpCipher, wrappedLen) == 0);
+
+	CK_ATTRIBUTE unwrapAttribs[] = {
+		{ CKA_CLASS, &secretClass, sizeof(secretClass) },
+		{ CKA_KEY_TYPE, &genKeyType, sizeof(genKeyType) },
+		{ CKA_TOKEN, &bFalse, sizeof(bFalse) },
+		{ CKA_PRIVATE, &bTrue, sizeof(bTrue) },
+		{ CKA_SENSITIVE, &bFalse, sizeof(bFalse) },
+		{ CKA_EXTRACTABLE, &bTrue, sizeof(bTrue) }
+	};
+	CK_OBJECT_HANDLE hUnwrapped = CK_INVALID_HANDLE;
+	rv = CRYPTOKI_F_PTR( C_UnwrapKey(hSession, &kwpNullMech, hKey, wrapped, wrappedLen,
+					 unwrapAttribs, sizeof(unwrapAttribs)/sizeof(CK_ATTRIBUTE), &hUnwrapped) );
+	CPPUNIT_ASSERT(rv != CKR_OK);
+
+	rv = CRYPTOKI_F_PTR( C_UnwrapKey(hSession, &kwpMech, hKey, wrapped, wrappedLen,
+					 unwrapAttribs, sizeof(unwrapAttribs)/sizeof(CK_ATTRIBUTE), &hUnwrapped) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	CK_BYTE value[64];
+	CK_ATTRIBUTE valueAttrib[] = { { CKA_VALUE, value, sizeof(value) } };
+	rv = CRYPTOKI_F_PTR( C_GetAttributeValue(hSession, hUnwrapped, valueAttrib, 1) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	CPPUNIT_ASSERT(valueAttrib[0].ulValueLen == helloLen);
+	CPPUNIT_ASSERT(memcmp(value, hello, helloLen) == 0);
+	rv = CRYPTOKI_F_PTR( C_DestroyObject(hSession, hUnwrapped) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	// Tampered ciphertext is rejected by decrypt and unwrap.
+	CK_BYTE tampered[64];
+	memcpy(tampered, kwpCipher, kwpCipherLen);
+	tampered[kwpCipherLen - 1] ^= 0x01;
+	CK_BYTE recovered[64];
+	CK_ULONG recoveredLen = sizeof(recovered);
+	rv = CRYPTOKI_F_PTR( C_DecryptInit(hSession, &kwpMech, hKey) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	rv = CRYPTOKI_F_PTR( C_Decrypt(hSession, tampered, kwpCipherLen, recovered, &recoveredLen) );
+	CPPUNIT_ASSERT(rv == CKR_ENCRYPTED_DATA_INVALID);
+
+	hUnwrapped = CK_INVALID_HANDLE;
+	rv = CRYPTOKI_F_PTR( C_UnwrapKey(hSession, &kwpMech, hKey, tampered, kwpCipherLen,
+					 unwrapAttribs, sizeof(unwrapAttribs)/sizeof(CK_ATTRIBUTE), &hUnwrapped) );
+	CPPUNIT_ASSERT(rv != CKR_OK);
+
+	// Any parameter other than NULL/0 or 4 bytes is invalid on every
+	// entry point.
+	CK_BYTE badIv[8] = { 0 };
+	CK_MECHANISM badMechs[] = {
+		{ CKM_AES_KEY_WRAP_KWP, badIv, 3 },
+		{ CKM_AES_KEY_WRAP_KWP, badIv, 8 },
+		{ CKM_AES_KEY_WRAP_KWP, NULL_PTR, 4 },
+		{ CKM_AES_KEY_WRAP_KWP, badIv, 0 }
+	};
+	for (CK_MECHANISM& badMech : badMechs)
+	{
+		rv = CRYPTOKI_F_PTR( C_EncryptInit(hSession, &badMech, hKey) );
+		CPPUNIT_ASSERT(rv == CKR_MECHANISM_PARAM_INVALID);
+		rv = CRYPTOKI_F_PTR( C_DecryptInit(hSession, &badMech, hKey) );
+		CPPUNIT_ASSERT(rv == CKR_MECHANISM_PARAM_INVALID);
+
+		CK_ULONG len = sizeof(wrapped);
+		rv = CRYPTOKI_F_PTR( C_WrapKey(hSession, &badMech, hKey, hSecret, wrapped, &len) );
+		CPPUNIT_ASSERT(rv == CKR_MECHANISM_PARAM_INVALID);
+
+		hUnwrapped = CK_INVALID_HANDLE;
+		rv = CRYPTOKI_F_PTR( C_UnwrapKey(hSession, &badMech, hKey, wrapped, wrappedLen,
+						 unwrapAttribs, sizeof(unwrapAttribs)/sizeof(CK_ATTRIBUTE), &hUnwrapped) );
+		CPPUNIT_ASSERT(rv == CKR_MECHANISM_PARAM_INVALID);
+	}
+
+	// A length that does not fit the 32-bit RFC 5649 AIV length
+	// field is rejected before any data is read.
+	rv = CRYPTOKI_F_PTR( C_EncryptInit(hSession, &kwpMech, hKey) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	CK_ULONG hugeLen = 0;
+	rv = CRYPTOKI_F_PTR( C_Encrypt(hSession, hello, CK_ULONG(0x100000000), NULL_PTR, &hugeLen) );
+	CPPUNIT_ASSERT(rv == CKR_DATA_LEN_RANGE);
+
+	// An imported AES key whose value is not 16, 24 or 32 bytes
+	// must be rejected at init, even though key wrap skips cipher
+	// initialisation.
+	CK_BYTE badKekValue[15] = { 0 };
+	CK_ATTRIBUTE badKekAttribs[] = {
+		{ CKA_CLASS, &secretClass, sizeof(secretClass) },
+		{ CKA_KEY_TYPE, &aesKeyType, sizeof(aesKeyType) },
+		{ CKA_TOKEN, &bFalse, sizeof(bFalse) },
+		{ CKA_PRIVATE, &bFalse, sizeof(bFalse) },
+		{ CKA_ENCRYPT, &bTrue, sizeof(bTrue) },
+		{ CKA_DECRYPT, &bTrue, sizeof(bTrue) },
+		{ CKA_WRAP, &bTrue, sizeof(bTrue) },
+		{ CKA_UNWRAP, &bTrue, sizeof(bTrue) },
+		{ CKA_VALUE, badKekValue, sizeof(badKekValue) }
+	};
+	CK_OBJECT_HANDLE hBadKey = CK_INVALID_HANDLE;
+	rv = CRYPTOKI_F_PTR( C_CreateObject(hSession, badKekAttribs, sizeof(badKekAttribs)/sizeof(CK_ATTRIBUTE), &hBadKey) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	rv = CRYPTOKI_F_PTR( C_EncryptInit(hSession, &kwpMech, hBadKey) );
+	CPPUNIT_ASSERT(rv == CKR_KEY_SIZE_RANGE);
+	rv = CRYPTOKI_F_PTR( C_DecryptInit(hSession, &kwpMech, hBadKey) );
+	CPPUNIT_ASSERT(rv == CKR_KEY_SIZE_RANGE);
+	rv = CRYPTOKI_F_PTR( C_DestroyObject(hSession, hBadKey) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	rv = CRYPTOKI_F_PTR( C_DestroyObject(hSession, hSecret) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	rv = CRYPTOKI_F_PTR( C_DestroyObject(hSession, hKey) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	rv = CRYPTOKI_F_PTR( C_Logout(hSession) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	rv = CRYPTOKI_F_PTR( C_CloseSession(hSession) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+}
+#endif
 
 void SymmetricAlgorithmTests::testDesEncryptDecrypt()
 {

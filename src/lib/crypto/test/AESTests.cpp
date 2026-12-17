@@ -1178,3 +1178,79 @@ void AESTests::testWrapPad()
 
 	testWrap(testKeK, testKey, testCt, sizeof(testKeK) / 128, SymWrap::AES_KEYWRAP_PAD);
 }
+
+#ifdef HAVE_AES_KEY_WRAP_PAD
+// CKM_AES_KEY_WRAP_KWP is RFC 5649 with an optional 4-byte AIV prefix.
+// With no IV it must produce exactly the RFC 5649 (testWrapPad) output.
+void AESTests::testWrapKwp()
+{
+	char testKeK[][128] = {
+		"5840DF6E29B02AF1AB493B705BF16EA1AE8338F4DCC176A8", // RFC 5649 section 6 example 1
+		"5840DF6E29B02AF1AB493B705BF16EA1AE8338F4DCC176A8", // RFC 5649 section 6 example 2
+	};
+	char testKey[][128] = {
+		"C37B7E6492584340BED12207808941155068F738",
+		"466F7250617369"
+	};
+	char testCt[][128] = {
+		"138BDEAA9B8FA7FC61F97742E72248EE5AE6AE5360D1AE6A5F54F373FA543B6A",
+		"AFBEB0F07DFBF5419200F2CCB50BB24F"
+	};
+
+	testWrap(testKeK, testKey, testCt, sizeof(testKeK) / 128, SymWrap::AES_KEYWRAP_KWP);
+
+	// A caller-supplied AIV prefix changes the ciphertext and is
+	// required again for unwrapping.
+	ByteString kekData("000102030405060708090A0B0C0D0E0F");
+	AESKey aesKeK(kekData.size() * 8);
+	CPPUNIT_ASSERT(aesKeK.setKeyBits(kekData));
+
+	ByteString keyData("68656C6C6F20776F726C6421"); // "hello world!"
+	ByteString iv("01020304");
+	ByteString expectedCt("19CC7B8094CED72B4B7C1CB2D6758AC791865B6606F1F8BB");
+
+	ByteString wrapped;
+	CPPUNIT_ASSERT(aes->wrapKey(&aesKeK, SymWrap::AES_KEYWRAP_KWP, keyData, wrapped, iv));
+	CPPUNIT_ASSERT(wrapped == expectedCt);
+
+	ByteString unwrapped;
+	CPPUNIT_ASSERT(aes->unwrapKey(&aesKeK, SymWrap::AES_KEYWRAP_KWP, wrapped, unwrapped, iv));
+	CPPUNIT_ASSERT(unwrapped == keyData);
+
+	// The default AIV must not unwrap data wrapped with a custom prefix,
+	// and vice versa.
+	CPPUNIT_ASSERT(!aes->unwrapKey(&aesKeK, SymWrap::AES_KEYWRAP_KWP, wrapped, unwrapped));
+
+	// Tampered ciphertext must be rejected.
+	ByteString tampered = wrapped;
+	tampered[tampered.size() - 1] ^= 0x01;
+	CPPUNIT_ASSERT(!aes->unwrapKey(&aesKeK, SymWrap::AES_KEYWRAP_KWP, tampered, unwrapped, iv));
+
+	// An IV that is not 4 bytes is invalid.
+	ByteString badIv("010203");
+	CPPUNIT_ASSERT(!aes->wrapKey(&aesKeK, SymWrap::AES_KEYWRAP_KWP, keyData, wrapped, badIv));
+	CPPUNIT_ASSERT(!aes->unwrapKey(&aesKeK, SymWrap::AES_KEYWRAP_KWP, wrapped, unwrapped, badIv));
+
+	// Arbitrary lengths, including 1 byte and non-multiples of 8.
+	const size_t lengths[] = { 1, 7, 8, 9, 16, 31 };
+	for (size_t len : lengths)
+	{
+		ByteString data;
+		data.resize(len);
+		for (size_t i = 0; i < len; i++)
+			data[i] = (unsigned char)(i * 7 + 1);
+
+		ByteString ct;
+		CPPUNIT_ASSERT(aes->wrapKey(&aesKeK, SymWrap::AES_KEYWRAP_KWP, data, ct, iv));
+		CPPUNIT_ASSERT(ct.size() == ((len + 7) & ~size_t(7)) + 8);
+
+		ByteString pt;
+		CPPUNIT_ASSERT(aes->unwrapKey(&aesKeK, SymWrap::AES_KEYWRAP_KWP, ct, pt, iv));
+		CPPUNIT_ASSERT(pt == data);
+	}
+
+	// Empty input cannot be wrapped.
+	ByteString empty;
+	CPPUNIT_ASSERT(!aes->wrapKey(&aesKeK, SymWrap::AES_KEYWRAP_KWP, empty, wrapped, iv));
+}
+#endif

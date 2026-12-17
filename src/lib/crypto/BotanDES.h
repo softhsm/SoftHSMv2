@@ -44,9 +44,9 @@ public:
 	virtual ~BotanDES() { }
 
 	// Wrap/Unwrap keys
-	virtual bool wrapKey(const SymmetricKey* key, const SymWrap::Type mode, const ByteString& in, ByteString& out);
+	virtual bool wrapKey(const SymmetricKey* key, const SymWrap::Type mode, const ByteString& in, ByteString& out, const ByteString& iv = ByteString());
 
-	virtual bool unwrapKey(const SymmetricKey* key, const SymWrap::Type mode, const ByteString& in, ByteString& out);
+	virtual bool unwrapKey(const SymmetricKey* key, const SymWrap::Type mode, const ByteString& in, ByteString& out, const ByteString& iv = ByteString());
 
 	// Generate key
 	virtual bool generateKey(SymmetricKey& key, RNG* rng = NULL);

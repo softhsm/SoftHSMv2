@@ -128,6 +128,12 @@ public:
 	void setSymmetricKey(SymmetricKey* inSymmetricKey);
 	SymmetricKey* getSymmetricKey();
 
+	// Single-part key wrap (CKM_AES_KEY_WRAP_KWP) encrypt/decrypt state
+	void setWrapMode(SymWrap::Type inWrapMode);
+	SymWrap::Type getWrapMode();
+	void setWrapIV(const ByteString& inWrapIV);
+	ByteString getWrapIV();
+
 private:
 	// Constructor
 	Session();
@@ -175,6 +181,8 @@ private:
 
 	// Symmetric Crypto
 	SymmetricKey* symmetricKey;
+	SymWrap::Type wrapMode;
+	ByteString wrapIV;
 };
 
 #endif // !_SOFTHSM_V2_SESSION_H
