@@ -2424,6 +2424,21 @@ void SignVerifyTests::testOperationAfterLogout()
 	CK_ULONG ulSignatureLen;
 	CK_BYTE hash[64];
 	CK_ULONG ulHashLen;
+	CK_OBJECT_HANDLE hAesKey = CK_INVALID_HANDLE;
+	CK_BYTE iv[16] = { 0 };
+	CK_MECHANISM aesCbc = { CKM_AES_CBC, iv, sizeof(iv) };
+	CK_MECHANISM rsaPkcs = { CKM_RSA_PKCS, NULL_PTR, 0 };
+	CK_BYTE block[16] = { 0 };
+	CK_BYTE output[512];
+	CK_ULONG ulOutputLen;
+	CK_BBOOL bTrue = CK_TRUE;
+	CK_ATTRIBUTE canEncrypt[] = { { CKA_ENCRYPT, &bTrue, sizeof(bTrue) } };
+	enum { SYM_ENCRYPT, SYM_DECRYPT, ASYM_ENCRYPT, ASYM_DECRYPT, MAC_VERIFY, ASYM_VERIFY, OPERATIONS };
+	const char* operationNames[OPERATIONS] = {
+		"encryption with a secret key", "decryption with a secret key",
+		"encryption with a public key", "decryption with a private key",
+		"MAC verification", "verification with a public key"
+	};
 
 	// Just make sure that we finalize any previous tests
 	CRYPTOKI_F_PTR( C_Finalize(NULL_PTR) );
@@ -2493,6 +2508,64 @@ void SignVerifyTests::testOperationAfterLogout()
 	ulSignatureLen = sizeof(signature);
 	rv = CRYPTOKI_F_PTR( C_SignFinal(hSession, signature, &ulSignatureLen) );
 	CPPUNIT_ASSERT(rv == CKR_OPERATION_NOT_INITIALIZED);
+
+	// So do the other operations that keep a key of a private object
+	for (int operation = 0; operation < OPERATIONS; operation++)
+	{
+		rv = CRYPTOKI_F_PTR( C_Login(hSession, CKU_USER, m_userPin1, m_userPin1Length) );
+		CPPUNIT_ASSERT(rv == CKR_OK);
+		rv = generateRSA(hSession, IN_SESSION, IS_PRIVATE, IN_SESSION, IS_PRIVATE, hPuk, hPrk);
+		CPPUNIT_ASSERT(rv == CKR_OK);
+		rv = CRYPTOKI_F_PTR( C_SetAttributeValue(hSession, hPuk, canEncrypt, 1) );
+		CPPUNIT_ASSERT(rv == CKR_OK);
+		rv = generateAesKey(hSession, IN_SESSION, IS_PRIVATE, hAesKey);
+		CPPUNIT_ASSERT(rv == CKR_OK);
+		rv = generateKey(hSession, CKK_SHA256_HMAC, IN_SESSION, IS_PRIVATE, hKey);
+		CPPUNIT_ASSERT(rv == CKR_OK);
+
+		switch (operation)
+		{
+			case SYM_ENCRYPT:
+				rv = CRYPTOKI_F_PTR( C_EncryptInit(hSession, &aesCbc, hAesKey) );
+				break;
+			case SYM_DECRYPT:
+				rv = CRYPTOKI_F_PTR( C_DecryptInit(hSession, &aesCbc, hAesKey) );
+				break;
+			case ASYM_ENCRYPT:
+				rv = CRYPTOKI_F_PTR( C_EncryptInit(hSession, &rsaPkcs, hPuk) );
+				break;
+			case ASYM_DECRYPT:
+				rv = CRYPTOKI_F_PTR( C_DecryptInit(hSession, &rsaPkcs, hPrk) );
+				break;
+			case MAC_VERIFY:
+				rv = CRYPTOKI_F_PTR( C_VerifyInit(hSession, &hmac, hKey) );
+				break;
+			default:
+				rv = CRYPTOKI_F_PTR( C_VerifyInit(hSession, &mechanism, hPuk) );
+				break;
+		}
+		CPPUNIT_ASSERT_MESSAGE(operationNames[operation], rv == CKR_OK);
+
+		rv = CRYPTOKI_F_PTR( C_Logout(hSession) );
+		CPPUNIT_ASSERT(rv == CKR_OK);
+
+		ulOutputLen = sizeof(output);
+		switch (operation)
+		{
+			case SYM_ENCRYPT:
+			case ASYM_ENCRYPT:
+				rv = CRYPTOKI_F_PTR( C_Encrypt(hSession, block, sizeof(block), output, &ulOutputLen) );
+				break;
+			case SYM_DECRYPT:
+			case ASYM_DECRYPT:
+				rv = CRYPTOKI_F_PTR( C_Decrypt(hSession, block, sizeof(block), output, &ulOutputLen) );
+				break;
+			default:
+				rv = CRYPTOKI_F_PTR( C_Verify(hSession, data, sizeof(data), block, sizeof(block)) );
+				break;
+		}
+		CPPUNIT_ASSERT_MESSAGE(operationNames[operation], rv == CKR_OPERATION_NOT_INITIALIZED);
+	}
 
 	// A session can start a new operation after its old one was ended
 	rv = CRYPTOKI_F_PTR( C_Login(hSession, CKU_USER, m_userPin1, m_userPin1Length) );
