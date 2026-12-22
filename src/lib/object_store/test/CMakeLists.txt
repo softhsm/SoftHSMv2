@@ -16,6 +16,7 @@ set(SOURCES objstoretest.cpp
             UUIDTests.cpp
             FileTests.cpp
             ObjectFileTests.cpp
+            OSAttributeTests.cpp
             OSTokenTests.cpp
             ObjectStoreTests.cpp
             SessionObjectTests.cpp
