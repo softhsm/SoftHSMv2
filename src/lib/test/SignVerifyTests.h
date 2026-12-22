@@ -74,6 +74,7 @@ class SignVerifyTests : public TestsBase
 	CPPUNIT_TEST(testRsaRawDataTooLong);
 	CPPUNIT_TEST(testRsaRawSignRequiresDecrypt);
 	CPPUNIT_TEST(testOperationAfterLogout);
+	CPPUNIT_TEST(testInvalidKeyHandle);
 	CPPUNIT_TEST_SUITE_END();
 
 public:
@@ -107,6 +108,7 @@ public:
 	void testRsaRawDataTooLong();
 	void testRsaRawSignRequiresDecrypt();
 	void testOperationAfterLogout();
+	void testInvalidKeyHandle();
 
 protected:
 #ifdef WITH_SLH_DSA

@@ -2464,9 +2464,16 @@ void SignVerifyTests::testOperationAfterLogout()
 	rv = CRYPTOKI_F_PTR( C_Sign(hSession, data, sizeof(data), signature, &ulSignatureLen) );
 	CPPUNIT_ASSERT(rv == CKR_OPERATION_NOT_INITIALIZED);
 
+	// The handle of the private key is not valid any more
+	rv = CRYPTOKI_F_PTR( C_SignInit(hSession, &mechanism, hPrk) );
+	CPPUNIT_ASSERT(rv == CKR_KEY_HANDLE_INVALID);
+
 	// Multi-part sign, logged out from another session on the same slot
 	rv = CRYPTOKI_F_PTR( C_Login(hSession, CKU_USER, m_userPin1, m_userPin1Length) );
 	CPPUNIT_ASSERT(rv == CKR_OK);
+	// The old handle stays invalid after the login
+	rv = CRYPTOKI_F_PTR( C_SignInit(hSession, &mechanism, hPrk) );
+	CPPUNIT_ASSERT(rv == CKR_KEY_HANDLE_INVALID);
 	rv = generateRSA(hSession, IN_SESSION, IS_PUBLIC, IN_SESSION, IS_PRIVATE, hPuk, hPrk);
 	CPPUNIT_ASSERT(rv == CKR_OK);
 	rv = CRYPTOKI_F_PTR( C_SignInit(hSession, &mechanism, hPrk) );
@@ -2592,6 +2599,49 @@ void SignVerifyTests::testOperationAfterLogout()
 	CPPUNIT_ASSERT(rv == CKR_OK);
 
 	CRYPTOKI_F_PTR( C_CloseSession(hSession2) );
+	CRYPTOKI_F_PTR( C_CloseSession(hSession) );
+}
+
+// The functions that start an operation with a key report a handle that is
+// not valid as CKR_KEY_HANDLE_INVALID
+void SignVerifyTests::testInvalidKeyHandle()
+{
+	CK_RV rv;
+	CK_SESSION_HANDLE hSession;
+	CK_BYTE iv[16] = { 0 };
+	CK_MECHANISM rsaPkcs = { CKM_RSA_PKCS, NULL_PTR, 0 };
+	CK_MECHANISM hmac = { CKM_SHA256_HMAC, NULL_PTR, 0 };
+	CK_MECHANISM aesCbc = { CKM_AES_CBC, iv, sizeof(iv) };
+
+	// Just make sure that we finalize any previous tests
+	CRYPTOKI_F_PTR( C_Finalize(NULL_PTR) );
+
+	rv = CRYPTOKI_F_PTR( C_Initialize(NULL_PTR) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	rv = CRYPTOKI_F_PTR( C_OpenSession(m_initializedTokenSlotID, CKF_SERIAL_SESSION, NULL_PTR, NULL_PTR, &hSession) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	// Signing and verification, with a key pair and with a MAC
+	rv = CRYPTOKI_F_PTR( C_SignInit(hSession, &rsaPkcs, CK_INVALID_HANDLE) );
+	CPPUNIT_ASSERT(rv == CKR_KEY_HANDLE_INVALID);
+	rv = CRYPTOKI_F_PTR( C_SignInit(hSession, &hmac, CK_INVALID_HANDLE) );
+	CPPUNIT_ASSERT(rv == CKR_KEY_HANDLE_INVALID);
+	rv = CRYPTOKI_F_PTR( C_VerifyInit(hSession, &rsaPkcs, CK_INVALID_HANDLE) );
+	CPPUNIT_ASSERT(rv == CKR_KEY_HANDLE_INVALID);
+	rv = CRYPTOKI_F_PTR( C_VerifyInit(hSession, &hmac, CK_INVALID_HANDLE) );
+	CPPUNIT_ASSERT(rv == CKR_KEY_HANDLE_INVALID);
+
+	// Encryption and decryption, with a key pair and with a secret key
+	rv = CRYPTOKI_F_PTR( C_EncryptInit(hSession, &rsaPkcs, CK_INVALID_HANDLE) );
+	CPPUNIT_ASSERT(rv == CKR_KEY_HANDLE_INVALID);
+	rv = CRYPTOKI_F_PTR( C_EncryptInit(hSession, &aesCbc, CK_INVALID_HANDLE) );
+	CPPUNIT_ASSERT(rv == CKR_KEY_HANDLE_INVALID);
+	rv = CRYPTOKI_F_PTR( C_DecryptInit(hSession, &rsaPkcs, CK_INVALID_HANDLE) );
+	CPPUNIT_ASSERT(rv == CKR_KEY_HANDLE_INVALID);
+	rv = CRYPTOKI_F_PTR( C_DecryptInit(hSession, &aesCbc, CK_INVALID_HANDLE) );
+	CPPUNIT_ASSERT(rv == CKR_KEY_HANDLE_INVALID);
+
 	CRYPTOKI_F_PTR( C_CloseSession(hSession) );
 }
 
