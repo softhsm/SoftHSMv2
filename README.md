@@ -91,6 +91,9 @@ Options:
 				a SoftHSM v1 token database. Requires SQLite3
 	--with-objectstore-backend-db
 				Build with database object store (SQLite3)
+	--with-test-objectstore-backend=BACKEND
+				Object store backend that the tests run with,
+				file or db (default file)
 	--with-sqlite3=PATH	Specify prefix of path of SQLite3
 	--disable-p11-kit	Disable p11-kit integration (default enabled)
 	--with-p11-kit=PATH	Specify install path of the p11-kit module, will

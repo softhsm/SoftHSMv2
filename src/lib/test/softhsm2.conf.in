@@ -1,6 +1,6 @@
 # SoftHSM v2 configuration file
 
 directories.tokendir = @builddir@/tokens
-objectstore.backend = file
+objectstore.backend = @TEST_OBJECTSTORE_BACKEND@
 log.level = INFO
 slots.removable = false

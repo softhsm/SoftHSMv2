@@ -21,6 +21,8 @@ option(WITH_OBJECTSTORE_BACKEND_DB "Build with object store backend database (SQ
 option(WITH_MIGRATE "Build migration tool. Requires SQLite3." OFF)
 set(WITH_CRYPTO_BACKEND "openssl"
     CACHE STRING "Select crypto backend (openssl|botan)")
+set(TEST_OBJECTSTORE_BACKEND "file"
+    CACHE STRING "Select object store backend that the tests run with (file|db)")
 set(WITH_P11_KIT ""
     CACHE STRING "Specify install path of the p11-kit module, will override path given by pkg-config")
 
@@ -36,6 +38,14 @@ if(WITH_OBJECTSTORE_BACKEND_DB)
 else(WITH_OBJECTSTORE_BACKEND_DB)
     message(STATUS "Building with no support for object store backend database")
 endif(WITH_OBJECTSTORE_BACKEND_DB)
+
+if(TEST_OBJECTSTORE_BACKEND STREQUAL "db")
+    if(NOT WITH_OBJECTSTORE_BACKEND_DB)
+        message(FATAL_ERROR "TEST_OBJECTSTORE_BACKEND=db requires WITH_OBJECTSTORE_BACKEND_DB")
+    endif()
+elseif(NOT TEST_OBJECTSTORE_BACKEND STREQUAL "file")
+    message(FATAL_ERROR "Unknown object store backend for the tests: ${TEST_OBJECTSTORE_BACKEND}")
+endif()
 
 if(WITH_MIGRATE)
     set(BUILD_MIGRATE ON)
