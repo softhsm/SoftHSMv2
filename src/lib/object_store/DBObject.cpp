@@ -523,6 +523,8 @@ static AttributeKind attributeKind(CK_ATTRIBUTE_TYPE type)
 
 	case CKA_PARAMETER_SET: return akInteger;
 	case CKA_SEED: return akBinary;
+	case CKA_ENCAPSULATE: return akBoolean;
+	case CKA_DECAPSULATE: return akBoolean;
 
 	default: return akUnknown;
 	}

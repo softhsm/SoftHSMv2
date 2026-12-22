@@ -37,6 +37,9 @@
 
 #include "TestsBase.h"
 #include <cppunit/extensions/HelperMacros.h>
+#include <map>
+#include <string>
+#include <vector>
 
 class ObjectTests : public TestsBase
 {
@@ -69,6 +72,7 @@ class ObjectTests : public TestsBase
 	CPPUNIT_TEST(testTemplateAttribute);
 	CPPUNIT_TEST(testNestedTemplateNullValue);
 	CPPUNIT_TEST(testCreateSecretKey);
+	CPPUNIT_TEST(testAttributesAfterReload);
 	CPPUNIT_TEST_SUITE_END();
 
 public:
@@ -100,8 +104,15 @@ public:
 	void testTemplateAttribute();
 	void testNestedTemplateNullValue();
 	void testCreateSecretKey();
+	void testAttributesAfterReload();
 
 protected:
+	// The values of the attributes of an object, by attribute type
+	typedef std::map<CK_ATTRIBUTE_TYPE, std::vector<CK_BYTE> > AttributeValues;
+
+	void readAttributeValues(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hObject, AttributeValues& values);
+	void flipBooleanAttributes(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hObject);
+	void recordForReload(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hObject, const std::string& label, std::map<std::string, AttributeValues>& recorded);
 	bool findReturns(CK_SESSION_HANDLE hSession, CK_ATTRIBUTE_PTR pTemplate, CK_ULONG ulCount, CK_OBJECT_HANDLE hObject);
 	void checkCommonObjectAttributes
 	(	CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hObject,

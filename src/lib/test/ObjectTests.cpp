@@ -72,6 +72,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "ObjectTests.h"
+#include <sstream>
 #ifndef _WIN32
 #include <dirent.h>
 #include <sys/stat.h>
@@ -3100,4 +3101,224 @@ void ObjectTests::testFailedCreateObjectCleanup()
 	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_ATTRIBUTE_TYPE_INVALID), CRYPTOKI_F_PTR(C_CreateObject(session, attributes, 4, &object)));
 	CPPUNIT_ASSERT_EQUAL(before, countObjects());
 	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR(C_CloseSession(session)));
+}
+
+// Read the value of every attribute of the object that can be read
+void ObjectTests::readAttributeValues(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hObject, AttributeValues& values)
+{
+	// Ask for the length of every type in the range of the plain attributes.
+	// CKA_ALLOWED_MECHANISMS is outside of it as it is an array attribute.
+	// The template attributes are left out, their value holds pointers.
+	const CK_ATTRIBUTE_TYPE endOfPlainTypes = 0x1000;
+	std::vector<CK_ATTRIBUTE> probe;
+	for (CK_ATTRIBUTE_TYPE type = 0; type < endOfPlainTypes; type++)
+	{
+		CK_ATTRIBUTE attr = { type, NULL_PTR, 0 };
+		probe.push_back(attr);
+	}
+	CK_ATTRIBUTE allowedMechanisms = { CKA_ALLOWED_MECHANISMS, NULL_PTR, 0 };
+	probe.push_back(allowedMechanisms);
+
+	// Most of the types are not an attribute of this object and some may be sensitive
+	CK_RV rv = CRYPTOKI_F_PTR( C_GetAttributeValue(hSession, hObject, &probe[0], (CK_ULONG)probe.size()) );
+	CPPUNIT_ASSERT(rv == CKR_ATTRIBUTE_TYPE_INVALID || rv == CKR_ATTRIBUTE_SENSITIVE);
+
+	values.clear();
+	for (size_t i = 0; i < probe.size(); i++)
+	{
+		if (probe[i].ulValueLen == CK_UNAVAILABLE_INFORMATION) continue;
+		values[probe[i].type].resize(probe[i].ulValueLen);
+	}
+	CPPUNIT_ASSERT(!values.empty());
+
+	std::vector<CK_ATTRIBUTE> readable;
+	for (AttributeValues::iterator it = values.begin(); it != values.end(); ++it)
+	{
+		CK_ATTRIBUTE attr = { it->first, it->second.empty() ? NULL_PTR : &it->second[0], (CK_ULONG)it->second.size() };
+		readable.push_back(attr);
+	}
+	rv = CRYPTOKI_F_PTR( C_GetAttributeValue(hSession, hObject, &readable[0], (CK_ULONG)readable.size()) );
+	CPPUNIT_ASSERT_EQUAL(CKR_OK, rv);
+}
+
+// Change every boolean attribute of the object that accepts the other value
+void ObjectTests::flipBooleanAttributes(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hObject)
+{
+	AttributeValues values;
+	readAttributeValues(hSession, hObject, values);
+
+	for (AttributeValues::iterator it = values.begin(); it != values.end(); ++it)
+	{
+		if (it->second.size() != sizeof(CK_BBOOL) || it->second[0] > CK_TRUE) continue;
+
+		// Many attributes are read-only or can be changed in one direction only
+		CK_BBOOL flipped = (it->second[0] == CK_FALSE) ? CK_TRUE : CK_FALSE;
+		CK_ATTRIBUTE attr = { it->first, &flipped, sizeof(flipped) };
+		CRYPTOKI_F_PTR( C_SetAttributeValue(hSession, hObject, &attr, 1) );
+	}
+}
+
+// Label the object so that it can be found again and record its attributes
+void ObjectTests::recordForReload(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hObject, const std::string& label, std::map<std::string, AttributeValues>& recorded)
+{
+	CK_ATTRIBUTE labelAttr = { CKA_LABEL, (CK_VOID_PTR)label.c_str(), (CK_ULONG)label.size() };
+	CK_RV rv = CRYPTOKI_F_PTR( C_SetAttributeValue(hSession, hObject, &labelAttr, 1) );
+	CPPUNIT_ASSERT_EQUAL(CKR_OK, rv);
+
+	// An attribute that the object store loses comes back with its default
+	// value, so make as many attributes as possible differ from the default.
+	flipBooleanAttributes(hSession, hObject);
+
+	CPPUNIT_ASSERT(recorded.find(label) == recorded.end());
+	readAttributeValues(hSession, hObject, recorded[label]);
+}
+
+// The attributes of a token object must read the same once the token has
+// been loaded again from the object store
+void ObjectTests::testAttributesAfterReload()
+{
+	CK_RV rv;
+	CK_SESSION_HANDLE hSession;
+	CK_BBOOL bTrue = CK_TRUE;
+
+	// Just make sure that we finalize any previous tests
+	CRYPTOKI_F_PTR( C_Finalize(NULL_PTR) );
+
+	rv = CRYPTOKI_F_PTR( C_Initialize(NULL_PTR) );
+	CPPUNIT_ASSERT_EQUAL(CKR_OK, rv);
+	rv = CRYPTOKI_F_PTR( C_OpenSession(m_initializedTokenSlotID, CKF_SERIAL_SESSION | CKF_RW_SESSION, NULL_PTR, NULL_PTR, &hSession) );
+	CPPUNIT_ASSERT_EQUAL(CKR_OK, rv);
+	rv = CRYPTOKI_F_PTR( C_Login(hSession,CKU_USER,m_userPin1,m_userPin1Length) );
+	CPPUNIT_ASSERT_EQUAL(CKR_OK, rv);
+
+	std::map<std::string, AttributeValues> recorded;
+	CK_OBJECT_HANDLE hObject = CK_INVALID_HANDLE;
+	CK_OBJECT_HANDLE hPuk = CK_INVALID_HANDLE;
+	CK_OBJECT_HANDLE hPrk = CK_INVALID_HANDLE;
+
+	// A data object that cannot be destroyed
+	rv = createDataObjectMCD(hSession, ON_TOKEN, IS_PUBLIC, CK_TRUE, CK_TRUE, CK_FALSE, hObject);
+	CPPUNIT_ASSERT_EQUAL(CKR_OK, rv);
+	recordForReload(hSession, hObject, "reload data", recorded);
+
+	rv = createCertificateObjectX509(hSession, ON_TOKEN, IS_PUBLIC, hObject);
+	CPPUNIT_ASSERT_EQUAL(CKR_OK, rv);
+	recordForReload(hSession, hObject, "reload certificate", recorded);
+
+	CK_MECHANISM aesMechanism = { CKM_AES_KEY_GEN, NULL_PTR, 0 };
+	CK_ULONG aesLength = 32;
+	CK_ATTRIBUTE aesAttribs[] = {
+		{ CKA_TOKEN, &bTrue, sizeof(bTrue) },
+		{ CKA_PRIVATE, &bTrue, sizeof(bTrue) },
+		{ CKA_VALUE_LEN, &aesLength, sizeof(aesLength) }
+	};
+	rv = CRYPTOKI_F_PTR( C_GenerateKey(hSession, &aesMechanism, aesAttribs, sizeof(aesAttribs)/sizeof(CK_ATTRIBUTE), &hObject) );
+	CPPUNIT_ASSERT_EQUAL(CKR_OK, rv);
+	recordForReload(hSession, hObject, "reload AES key", recorded);
+
+	rv = generateRsaKeyPair(hSession, ON_TOKEN, IS_PUBLIC, ON_TOKEN, IS_PRIVATE, hPuk, hPrk);
+	CPPUNIT_ASSERT_EQUAL(CKR_OK, rv);
+	// CKA_PUBLIC_KEY_INFO is empty unless the application sets it
+	CK_BYTE publicKeyInfo[] = { 0x30, 0x03, 0x02, 0x01, 0x00 };
+	CK_ATTRIBUTE publicKeyInfoAttr = { CKA_PUBLIC_KEY_INFO, publicKeyInfo, sizeof(publicKeyInfo) };
+	rv = CRYPTOKI_F_PTR( C_SetAttributeValue(hSession, hPrk, &publicKeyInfoAttr, 1) );
+	CPPUNIT_ASSERT_EQUAL(CKR_OK, rv);
+	recordForReload(hSession, hPuk, "reload RSA public key", recorded);
+	recordForReload(hSession, hPrk, "reload RSA private key", recorded);
+
+	// The other key pairs only need the attribute that selects their parameters
+#ifdef WITH_ECC
+	CK_BYTE oidP256[] = { 0x06, 0x08, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x03, 0x01, 0x07 };
+#endif
+#ifdef WITH_ML_DSA
+	CK_ULONG mlDsaParameterSet = CKP_ML_DSA_44;
+#endif
+#ifdef WITH_SLH_DSA
+	CK_ULONG slhDsaParameterSet = CKP_SLH_DSA_SHA2_128F;
+#endif
+#ifdef WITH_ML_KEM
+	CK_ULONG mlKemParameterSet = CKP_ML_KEM_512;
+#endif
+	struct {
+		const char* name;
+		CK_MECHANISM_TYPE mechanism;
+		CK_ATTRIBUTE parameters;
+	} keyPairs[] = {
+#ifdef WITH_ECC
+		{ "EC", CKM_EC_KEY_PAIR_GEN, { CKA_EC_PARAMS, oidP256, sizeof(oidP256) } },
+#endif
+#ifdef WITH_ML_DSA
+		{ "ML-DSA", CKM_ML_DSA_KEY_PAIR_GEN, { CKA_PARAMETER_SET, &mlDsaParameterSet, sizeof(mlDsaParameterSet) } },
+#endif
+#ifdef WITH_SLH_DSA
+		{ "SLH-DSA", CKM_SLH_DSA_KEY_PAIR_GEN, { CKA_PARAMETER_SET, &slhDsaParameterSet, sizeof(slhDsaParameterSet) } },
+#endif
+#ifdef WITH_ML_KEM
+		{ "ML-KEM", CKM_ML_KEM_KEY_PAIR_GEN, { CKA_PARAMETER_SET, &mlKemParameterSet, sizeof(mlKemParameterSet) } },
+#endif
+		{ NULL, 0, { 0, NULL_PTR, 0 } }
+	};
+	for (size_t i = 0; keyPairs[i].name != NULL; i++)
+	{
+		CK_MECHANISM mechanism = { keyPairs[i].mechanism, NULL_PTR, 0 };
+		CK_ATTRIBUTE pukAttribs[] = {
+			{ CKA_TOKEN, &bTrue, sizeof(bTrue) },
+			keyPairs[i].parameters
+		};
+		CK_ATTRIBUTE prkAttribs[] = {
+			{ CKA_TOKEN, &bTrue, sizeof(bTrue) },
+			{ CKA_PRIVATE, &bTrue, sizeof(bTrue) }
+		};
+		rv = CRYPTOKI_F_PTR( C_GenerateKeyPair(hSession, &mechanism,
+						       pukAttribs, sizeof(pukAttribs)/sizeof(CK_ATTRIBUTE),
+						       prkAttribs, sizeof(prkAttribs)/sizeof(CK_ATTRIBUTE),
+						       &hPuk, &hPrk) );
+		CPPUNIT_ASSERT_EQUAL_MESSAGE(keyPairs[i].name, CKR_OK, rv);
+		recordForReload(hSession, hPuk, std::string("reload ") + keyPairs[i].name + " public key", recorded);
+		recordForReload(hSession, hPrk, std::string("reload ") + keyPairs[i].name + " private key", recorded);
+	}
+
+	// Load the token again from the object store
+	rv = CRYPTOKI_F_PTR( C_Finalize(NULL_PTR) );
+	CPPUNIT_ASSERT_EQUAL(CKR_OK, rv);
+	rv = CRYPTOKI_F_PTR( C_Initialize(NULL_PTR) );
+	CPPUNIT_ASSERT_EQUAL(CKR_OK, rv);
+	rv = CRYPTOKI_F_PTR( C_OpenSession(m_initializedTokenSlotID, CKF_SERIAL_SESSION | CKF_RW_SESSION, NULL_PTR, NULL_PTR, &hSession) );
+	CPPUNIT_ASSERT_EQUAL(CKR_OK, rv);
+	rv = CRYPTOKI_F_PTR( C_Login(hSession,CKU_USER,m_userPin1,m_userPin1Length) );
+	CPPUNIT_ASSERT_EQUAL(CKR_OK, rv);
+
+	// Report every attribute that differs, not only the first one
+	std::ostringstream differences;
+	for (std::map<std::string, AttributeValues>::iterator object = recorded.begin(); object != recorded.end(); ++object)
+	{
+		CK_ATTRIBUTE byLabel[] = { { CKA_LABEL, (CK_VOID_PTR)object->first.c_str(), (CK_ULONG)object->first.size() } };
+		CK_OBJECT_HANDLE hObjects[2];
+		CK_ULONG ulObjectCount = 0;
+		rv = CRYPTOKI_F_PTR( C_FindObjectsInit(hSession, byLabel, 1) );
+		CPPUNIT_ASSERT_EQUAL(CKR_OK, rv);
+		rv = CRYPTOKI_F_PTR( C_FindObjects(hSession, &hObjects[0], 2, &ulObjectCount) );
+		CPPUNIT_ASSERT_EQUAL(CKR_OK, rv);
+		rv = CRYPTOKI_F_PTR( C_FindObjectsFinal(hSession) );
+		CPPUNIT_ASSERT_EQUAL(CKR_OK, rv);
+		CPPUNIT_ASSERT_EQUAL_MESSAGE(object->first, (CK_ULONG)1, ulObjectCount);
+
+		AttributeValues reloaded;
+		readAttributeValues(hSession, hObjects[0], reloaded);
+
+		for (AttributeValues::iterator before = object->second.begin(); before != object->second.end(); ++before)
+		{
+			AttributeValues::iterator after = reloaded.find(before->first);
+			if (after == reloaded.end())
+				differences << "\n" << object->first << ": attribute 0x" << std::hex << before->first << " cannot be read";
+			else if (after->second != before->second)
+				differences << "\n" << object->first << ": attribute 0x" << std::hex << before->first << " has another value";
+		}
+		for (AttributeValues::iterator after = reloaded.begin(); after != reloaded.end(); ++after)
+		{
+			if (object->second.find(after->first) == object->second.end())
+				differences << "\n" << object->first << ": attribute 0x" << std::hex << after->first << " was not readable before";
+		}
+	}
+	CPPUNIT_ASSERT_MESSAGE("Attributes differ after the reload:" + differences.str(), differences.str().empty());
 }
