@@ -9662,6 +9662,8 @@ CK_RV SoftHSM::C_EncapsulateKey
 
 		return rv;
 	} else {
+		cipher->recyclePublicKey(publicKey);
+		CryptoFactory::i()->recycleAsymmetricAlgorithm(cipher);
 		return CKR_GENERAL_ERROR;
 	}
 }
@@ -9801,6 +9803,14 @@ CK_RV SoftHSM::C_DecapsulateKey
 		cipher->recyclePrivateKey(privateKey);
 		CryptoFactory::i()->recycleAsymmetricAlgorithm(cipher);
 		return CKR_GENERAL_ERROR;
+	}
+
+	// The ciphertext of a parameter set has one length
+	if (ulCipherTextLen != privateKey->getOutputLength())
+	{
+		cipher->recyclePrivateKey(privateKey);
+		CryptoFactory::i()->recycleAsymmetricAlgorithm(cipher);
+		return CKR_WRAPPED_KEY_LEN_RANGE;
 	}
 
 	SymmetricKey *secret = NULL;
@@ -9975,6 +9985,8 @@ CK_RV SoftHSM::C_DecapsulateKey
 
 		return rv;
 	} else {
+		cipher->recyclePrivateKey(privateKey);
+		CryptoFactory::i()->recycleAsymmetricAlgorithm(cipher);
 		return CKR_GENERAL_ERROR;
 	}
 }

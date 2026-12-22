@@ -371,6 +371,46 @@ void EncapDecapTests::testMLKEMDecapsulationCiphertextLengthIsZero()
 	CPPUNIT_ASSERT(rv == CKR_OK);
 }
 
+/** Report a ciphertext that is too short or too long as such. */
+void EncapDecapTests::testMLKEMDecapsulationCiphertextLengthIsWrong()
+{
+	CRYPTOKI_F_PTR(C_Finalize(NULL));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR(C_Initialize(NULL)));
+	CK_SESSION_HANDLE session;
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR(C_OpenSession(m_initializedTokenSlotID,
+		CKF_SERIAL_SESSION | CKF_RW_SESSION, NULL, NULL, &session)));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR(C_Login(session, CKU_USER, m_userPin1, m_userPin1Length)));
+	CK_OBJECT_HANDLE publicKey, privateKey;
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), generateMLKEM(CKP_ML_KEM_768, session,
+		IN_SESSION, IS_PUBLIC, IN_SESSION, IS_PRIVATE, publicKey, privateKey));
+	CK_MECHANISM mechanism = {CKM_ML_KEM, NULL, 0};
+	CK_OBJECT_CLASS objectClass = CKO_SECRET_KEY;
+	CK_KEY_TYPE type = CKK_GENERIC_SECRET;
+	CK_ATTRIBUTE attributes[] = {
+		{CKA_CLASS, &objectClass, sizeof(objectClass)},
+		{CKA_KEY_TYPE, &type, sizeof(type)}
+	};
+	CK_BYTE ciphertext[2048] = {0};
+	CK_ULONG ciphertextLength = sizeof(ciphertext);
+	CK_OBJECT_HANDLE key = CK_INVALID_HANDLE;
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR(C_EncapsulateKey(session,
+		&mechanism, publicKey, attributes, 2, ciphertext, &ciphertextLength, &key)));
+	CPPUNIT_ASSERT_EQUAL(CK_ULONG(1088), ciphertextLength);
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR(C_DestroyObject(session, key)));
+	for (CK_ULONG length : {ciphertextLength - 1, ciphertextLength + 1, CK_ULONG(1)})
+	{
+		key = CK_INVALID_HANDLE;
+		CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_WRAPPED_KEY_LEN_RANGE), CRYPTOKI_F_PTR(C_DecapsulateKey(session,
+			&mechanism, privateKey, attributes, 2, ciphertext, length, &key)));
+		CPPUNIT_ASSERT_EQUAL(CK_OBJECT_HANDLE(CK_INVALID_HANDLE), key);
+	}
+	// The ciphertext is still accepted with its own length
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR(C_DecapsulateKey(session,
+		&mechanism, privateKey, attributes, 2, ciphertext, ciphertextLength, &key)));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR(C_DestroyObject(session, key)));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR(C_CloseSession(session)));
+}
+
 void EncapDecapTests::testMLKEMDecapsulationCiphertextIsNull()
 {
 	CK_RV rv;
