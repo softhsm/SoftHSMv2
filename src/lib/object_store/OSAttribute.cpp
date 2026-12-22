@@ -164,8 +164,7 @@ bool OSAttribute::peekValue(ByteString& value) const
 			return true;
 
 		case BYTESTR:
-			value.resize(byteStrValue.size());
-			memcpy(&value[0], byteStrValue.const_byte_str(), value.size());
+			value = byteStrValue;
 			return true;
 
 		case MECHSET:
