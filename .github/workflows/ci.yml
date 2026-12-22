@@ -76,7 +76,7 @@ jobs:
           make check || (find . -name test-suite.log -exec cat {} \; && false)
 
   linux_ossl_source:
-    name: Linux with OpenSSL ${{ matrix.version }}
+    name: Linux with OpenSSL ${{ matrix.version }}${{ matrix.name-suffix }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -88,6 +88,12 @@ jobs:
           - version: "4.0.1"
             sha256: "2db3f3a0d6ea4b59e1f094ace2c8cd536dffb87cdc39084c5afa1e6f7f37dd09"
             dir: /usr/local/openssl-4.0
+          # Build the database object store and run the tests on it
+          - version: "3.5.7"
+            sha256: "a8c0d28a529ca480f9f36cf5792e2cd21984552a3c8e4aa11a24aa31aeac98e8"
+            dir: /usr/local/openssl-3.5
+            name-suffix: " and DB object store"
+            configure-options: --with-objectstore-backend-db --with-test-objectstore-backend=db
     steps:
       - uses: actions/checkout@v6
       - name: Prepare
@@ -100,7 +106,7 @@ jobs:
         run: |
           set -x
           sudo apt-get update -qq
-          sudo apt-get install -y libcppunit-dev p11-kit build-essential checkinstall zlib1g-dev sudo autoconf libtool git
+          sudo apt-get install -y libcppunit-dev p11-kit build-essential checkinstall zlib1g-dev sudo autoconf libtool git libsqlite3-dev
           # Install OpenSSL from source
           curl -L -O https://github.com/openssl/openssl/releases/download/openssl-${{ env.OPENSSL_VERSION }}/openssl-${{ env.OPENSSL_VERSION }}.tar.gz
           echo "${OPENSSL_SHA256}  openssl-${{ env.OPENSSL_VERSION }}.tar.gz" | sha256sum -c -
@@ -121,7 +127,7 @@ jobs:
         run: |
           set -x
           ./autogen.sh
-          ./configure --with-crypto-backend=openssl --with-openssl=${{ env.OPENSSL_INSTALL_DIR }}
+          ./configure --with-crypto-backend=openssl --with-openssl=${{ env.OPENSSL_INSTALL_DIR }} ${{ matrix.configure-options }}
           make -j$(nproc)
       - name: Test
         run: |
