@@ -985,6 +985,15 @@ void DeriveTests::testConcatenateBaseAndKeyChecks()
 	rv = CRYPTOKI_F_PTR( C_DestroyObject(hSessionRW, hSecond) );
 	CPPUNIT_ASSERT(rv == CKR_OK);
 
+	// A second key that was destroyed and a base key that does not exist
+	// are invalid key handles
+	hDerive = CK_INVALID_HANDLE;
+	rv = CRYPTOKI_F_PTR( C_DeriveKey(hSessionRW, &mechanism, hBase, shortAttribs, 2, &hDerive) );
+	CPPUNIT_ASSERT(rv == CKR_KEY_HANDLE_INVALID);
+	rv = CRYPTOKI_F_PTR( C_DeriveKey(hSessionRW, &mechanism, CK_INVALID_HANDLE, shortAttribs, 2, &hDerive) );
+	CPPUNIT_ASSERT(rv == CKR_KEY_HANDLE_INVALID);
+	CPPUNIT_ASSERT(hDerive == CK_INVALID_HANDLE);
+
 #ifdef WITH_ECC
 	// 3. A private key is not a valid second key, even with CKA_DERIVE
 	CK_OBJECT_HANDLE hEcPuk = CK_INVALID_HANDLE, hEcPrk = CK_INVALID_HANDLE;
