@@ -2574,6 +2574,21 @@ void SignVerifyTests::testOperationAfterLogout()
 		CPPUNIT_ASSERT_MESSAGE(operationNames[operation], rv == CKR_OPERATION_NOT_INITIALIZED);
 	}
 
+	// A digest that took in a private key ends as well
+	rv = CRYPTOKI_F_PTR( C_Login(hSession, CKU_USER, m_userPin1, m_userPin1Length) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	rv = generateKey(hSession, CKK_SHA256_HMAC, IN_SESSION, IS_PRIVATE, hKey);
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	rv = CRYPTOKI_F_PTR( C_DigestInit(hSession, &digest) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	rv = CRYPTOKI_F_PTR( C_DigestKey(hSession, hKey) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	rv = CRYPTOKI_F_PTR( C_Logout(hSession) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	ulHashLen = sizeof(hash);
+	rv = CRYPTOKI_F_PTR( C_DigestFinal(hSession, hash, &ulHashLen) );
+	CPPUNIT_ASSERT(rv == CKR_OPERATION_NOT_INITIALIZED);
+
 	// A session can start a new operation after its old one was ended
 	rv = CRYPTOKI_F_PTR( C_Login(hSession, CKU_USER, m_userPin1, m_userPin1Length) );
 	CPPUNIT_ASSERT(rv == CKR_OK);
@@ -2586,16 +2601,20 @@ void SignVerifyTests::testOperationAfterLogout()
 	CPPUNIT_ASSERT(rv == CKR_OK);
 
 	// Operations without a private object survive C_Logout
+	rv = generateKey(hSession, CKK_SHA256_HMAC, IN_SESSION, IS_PUBLIC, hKey);
+	CPPUNIT_ASSERT(rv == CKR_OK);
 	rv = CRYPTOKI_F_PTR( C_VerifyInit(hSession, &mechanism, hPubPuk) );
 	CPPUNIT_ASSERT(rv == CKR_OK);
 	rv = CRYPTOKI_F_PTR( C_DigestInit(hSession2, &digest) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	rv = CRYPTOKI_F_PTR( C_DigestKey(hSession2, hKey) );
 	CPPUNIT_ASSERT(rv == CKR_OK);
 	rv = CRYPTOKI_F_PTR( C_Logout(hSession) );
 	CPPUNIT_ASSERT(rv == CKR_OK);
 	rv = CRYPTOKI_F_PTR( C_Verify(hSession, data, sizeof(data), signature, ulSignatureLen) );
 	CPPUNIT_ASSERT(rv == CKR_OK);
 	ulHashLen = sizeof(hash);
-	rv = CRYPTOKI_F_PTR( C_Digest(hSession2, data, sizeof(data), hash, &ulHashLen) );
+	rv = CRYPTOKI_F_PTR( C_DigestFinal(hSession2, hash, &ulHashLen) );
 	CPPUNIT_ASSERT(rv == CKR_OK);
 
 	CRYPTOKI_F_PTR( C_CloseSession(hSession2) );

@@ -4323,12 +4323,15 @@ CK_RV SoftHSM::C_DigestKey(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hObject)
 	Session* session = (Session*)handleManager->getSession(hSession);
 	if (session == NULL) return CKR_SESSION_HANDLE_INVALID;
 
-	// Check if we are doing the correct operation
-	if (session->getOpType() != SESSION_OP_DIGEST) return CKR_OPERATION_NOT_INITIALIZED;
-
 	// Get the token
 	Token* token = session->getToken();
 	if (token == NULL) return CKR_GENERAL_ERROR;
+
+	// A logout from here on ends a digest of a private key
+	unsigned long logoutCount = token->getLogoutCount();
+
+	// Check if we are doing the correct operation
+	if (session->getOpType() != SESSION_OP_DIGEST) return CKR_OPERATION_NOT_INITIALIZED;
 
 	// Check the key handle.
 	OSObjectRef key = handleManager->getObject(hObject);
@@ -4385,6 +4388,8 @@ CK_RV SoftHSM::C_DigestKey(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hObject)
 		session->resetOp();
 		return CKR_GENERAL_ERROR;
 	}
+
+	if (isPrivate) session->setPrivateOp(logoutCount);
 
 	return CKR_OK;
 }
