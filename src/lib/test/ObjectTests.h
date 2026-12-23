@@ -65,6 +65,7 @@ class ObjectTests : public TestsBase
 	CPPUNIT_TEST(testDefaultRSAPubAttributes);
 	CPPUNIT_TEST(testDefaultRSAPrivAttributes);
 	CPPUNIT_TEST(testPrivateKeyDates);
+	CPPUNIT_TEST(testSetPrivateKeyDates);
 	CPPUNIT_TEST(testAlwaysNeverAttribute);
 	CPPUNIT_TEST(testSensitiveAttributes);
 	CPPUNIT_TEST(testGetInvalidAttribute);
@@ -98,6 +99,7 @@ public:
 	void testDefaultRSAPubAttributes();
 	void testDefaultRSAPrivAttributes();
 	void testPrivateKeyDates();
+	void testSetPrivateKeyDates();
 	void testAlwaysNeverAttribute();
 	void testSensitiveAttributes();
 	void testGetInvalidAttribute();

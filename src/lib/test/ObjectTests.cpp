@@ -2457,6 +2457,110 @@ void ObjectTests::testPrivateKeyDates()
 	CPPUNIT_ASSERT_EQUAL(CKR_OK, rv);
 }
 
+void ObjectTests::testSetPrivateKeyDates()
+{
+	CK_RV rv;
+	CK_SESSION_HANDLE hSession;
+	CK_OBJECT_HANDLE hKey = CK_INVALID_HANDLE;
+	CK_OBJECT_HANDLE hPublicKey = CK_INVALID_HANDLE;
+	CK_OBJECT_HANDLE hCopy = CK_INVALID_HANDLE;
+
+	CK_OBJECT_CLASS objClass = CKO_SECRET_KEY;
+	CK_KEY_TYPE objType = CKK_GENERIC_SECRET;
+	CK_BBOOL bTrue = CK_TRUE;
+	CK_BBOOL bPrivate = CK_TRUE;
+	CK_BYTE pValue[] = { 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
+			     0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F };
+	CK_DATE startDate = {{'2', '0', '2', '6'}, {'0', '1'}, {'0', '2'}};
+	CK_DATE endDate = {{'2', '0', '3', '6'}, {'0', '1'}, {'0', '2'}};
+	CK_DATE emptyDate;
+	memset(&emptyDate, 0, sizeof(emptyDate));
+	CK_ATTRIBUTE objTemplate[] = {
+		{ CKA_CLASS, &objClass, sizeof(objClass) },
+		{ CKA_KEY_TYPE, &objType, sizeof(objType) },
+		{ CKA_TOKEN, &bTrue, sizeof(bTrue) },
+		{ CKA_PRIVATE, &bPrivate, sizeof(bPrivate) },
+		{ CKA_VALUE, pValue, sizeof(pValue) },
+		{ CKA_START_DATE, &startDate, sizeof(startDate) },
+		{ CKA_END_DATE, &endDate, sizeof(endDate) }
+	};
+	CK_ATTRIBUTE dates[] = {
+		{ CKA_START_DATE, &startDate, sizeof(startDate) },
+		{ CKA_END_DATE, &endDate, sizeof(endDate) }
+	};
+	CK_ATTRIBUTE noStartDate[] = {
+		{ CKA_START_DATE, NULL_PTR, 0 }
+	};
+	CK_ATTRIBUTE findTemplate[] = {
+		{ CKA_CLASS, &objClass, sizeof(objClass) },
+		{ CKA_START_DATE, &startDate, sizeof(startDate) },
+		{ CKA_END_DATE, &endDate, sizeof(endDate) }
+	};
+	CK_ATTRIBUTE makePrivate[] = {
+		{ CKA_PRIVATE, &bTrue, sizeof(bTrue) }
+	};
+	CK_OBJECT_HANDLE hFound[2];
+	CK_ULONG ulFoundCount = 0;
+
+	// Just make sure that we finalize any previous tests
+	CRYPTOKI_F_PTR( C_Finalize(NULL_PTR) );
+
+	rv = CRYPTOKI_F_PTR( C_Initialize(NULL_PTR) );
+	CPPUNIT_ASSERT_EQUAL(CKR_OK, rv);
+	rv = CRYPTOKI_F_PTR( C_OpenSession(m_initializedTokenSlotID, CKF_SERIAL_SESSION | CKF_RW_SESSION, NULL_PTR, NULL_PTR, &hSession) );
+	CPPUNIT_ASSERT_EQUAL(CKR_OK, rv);
+	rv = CRYPTOKI_F_PTR( C_Login(hSession, CKU_USER, m_userPin1, m_userPin1Length) );
+	CPPUNIT_ASSERT_EQUAL(CKR_OK, rv);
+
+	// A private key gets its dates after it was created
+	rv = CRYPTOKI_F_PTR( C_CreateObject(hSession, objTemplate, 5, &hKey) );
+	CPPUNIT_ASSERT_EQUAL(CKR_OK, rv);
+	checkCommonKeyAttributes(hSession, hKey, objType, NULL_PTR, 0, emptyDate, 0, emptyDate, 0, CK_FALSE, CK_FALSE, CK_UNAVAILABLE_INFORMATION, NULL_PTR, 0);
+	rv = CRYPTOKI_F_PTR( C_SetAttributeValue(hSession, hKey, dates, 2) );
+	CPPUNIT_ASSERT_EQUAL(CKR_OK, rv);
+	checkCommonKeyAttributes(hSession, hKey, objType, NULL_PTR, 0, startDate, sizeof(startDate), endDate, sizeof(endDate), CK_FALSE, CK_FALSE, CK_UNAVAILABLE_INFORMATION, NULL_PTR, 0);
+
+	// It is found by them
+	rv = CRYPTOKI_F_PTR( C_FindObjectsInit(hSession, findTemplate, 3) );
+	CPPUNIT_ASSERT_EQUAL(CKR_OK, rv);
+	rv = CRYPTOKI_F_PTR( C_FindObjects(hSession, hFound, 2, &ulFoundCount) );
+	CPPUNIT_ASSERT_EQUAL(CKR_OK, rv);
+	CPPUNIT_ASSERT_EQUAL((CK_ULONG)1, ulFoundCount);
+	CPPUNIT_ASSERT_EQUAL(hKey, hFound[0]);
+	rv = CRYPTOKI_F_PTR( C_FindObjectsFinal(hSession) );
+	CPPUNIT_ASSERT_EQUAL(CKR_OK, rv);
+
+	// A date can be removed again
+	rv = CRYPTOKI_F_PTR( C_SetAttributeValue(hSession, hKey, noStartDate, 1) );
+	CPPUNIT_ASSERT_EQUAL(CKR_OK, rv);
+	checkCommonKeyAttributes(hSession, hKey, objType, NULL_PTR, 0, emptyDate, 0, endDate, sizeof(endDate), CK_FALSE, CK_FALSE, CK_UNAVAILABLE_INFORMATION, NULL_PTR, 0);
+
+	// The dates are still there after the token is loaded again
+	CRYPTOKI_F_PTR( C_Finalize(NULL_PTR) );
+	rv = CRYPTOKI_F_PTR( C_Initialize(NULL_PTR) );
+	CPPUNIT_ASSERT_EQUAL(CKR_OK, rv);
+	rv = CRYPTOKI_F_PTR( C_OpenSession(m_initializedTokenSlotID, CKF_SERIAL_SESSION | CKF_RW_SESSION, NULL_PTR, NULL_PTR, &hSession) );
+	CPPUNIT_ASSERT_EQUAL(CKR_OK, rv);
+	rv = CRYPTOKI_F_PTR( C_Login(hSession, CKU_USER, m_userPin1, m_userPin1Length) );
+	CPPUNIT_ASSERT_EQUAL(CKR_OK, rv);
+	rv = CRYPTOKI_F_PTR( C_FindObjectsInit(hSession, &findTemplate[2], 1) );
+	CPPUNIT_ASSERT_EQUAL(CKR_OK, rv);
+	rv = CRYPTOKI_F_PTR( C_FindObjects(hSession, hFound, 2, &ulFoundCount) );
+	CPPUNIT_ASSERT_EQUAL(CKR_OK, rv);
+	CPPUNIT_ASSERT_EQUAL((CK_ULONG)1, ulFoundCount);
+	rv = CRYPTOKI_F_PTR( C_FindObjectsFinal(hSession) );
+	CPPUNIT_ASSERT_EQUAL(CKR_OK, rv);
+	checkCommonKeyAttributes(hSession, hFound[0], objType, NULL_PTR, 0, emptyDate, 0, endDate, sizeof(endDate), CK_FALSE, CK_FALSE, CK_UNAVAILABLE_INFORMATION, NULL_PTR, 0);
+
+	// A private copy of a public key keeps the dates
+	bPrivate = CK_FALSE;
+	rv = CRYPTOKI_F_PTR( C_CreateObject(hSession, objTemplate, 7, &hPublicKey) );
+	CPPUNIT_ASSERT_EQUAL(CKR_OK, rv);
+	rv = CRYPTOKI_F_PTR( C_CopyObject(hSession, hPublicKey, makePrivate, 1, &hCopy) );
+	CPPUNIT_ASSERT_EQUAL(CKR_OK, rv);
+	checkCommonKeyAttributes(hSession, hCopy, objType, NULL_PTR, 0, startDate, sizeof(startDate), endDate, sizeof(endDate), CK_FALSE, CK_FALSE, CK_UNAVAILABLE_INFORMATION, NULL_PTR, 0);
+}
+
 void ObjectTests::testAlwaysNeverAttribute()
 {
 	CK_RV rv;
