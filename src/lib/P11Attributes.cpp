@@ -70,11 +70,11 @@ CK_RV P11Attribute::updateAttr(Token *token, bool isPrivate, CK_VOID_PTR pValue,
 }
 
 // Retrieve the plain value of a byte string attribute
-CK_RV P11Attribute::retrieveAttrByteString(Token *token, bool isPrivate, const OSAttribute& attr, ByteString& value)
+CK_RV P11Attribute::retrieveAttrByteString(Token *token, bool isPrivate, CK_ATTRIBUTE_TYPE type, const OSAttribute& attr, ByteString& value)
 {
 	if (isPrivate && attr.getByteStringValue().size() != 0)
 	{
-		if (!token->decrypt(attr.getByteStringValue(), value))
+		if (!token->decryptAttribute(type, attr.getByteStringValue(), value))
 		{
 			ERROR_MSG("Internal error: failed to decrypt private attribute value");
 			return CKR_GENERAL_ERROR;
@@ -293,7 +293,7 @@ CK_RV P11Attribute::retrieve(Token *token, bool isPrivate, CK_VOID_PTR pValue, C
 		if (attr.isByteStringAttribute())
 		{
 			ByteString value;
-			CK_RV res = retrieveAttrByteString(token, isPrivate, attr, value);
+			CK_RV res = retrieveAttrByteString(token, isPrivate, type, attr, value);
 			if (res != CKR_OK)
 			{
 				return res;
@@ -347,7 +347,7 @@ CK_RV P11Attribute::retrieve(Token *token, bool isPrivate, CK_VOID_PTR pValue, C
 		else if (attr.isByteStringAttribute())
 		{
 			ByteString value;
-			CK_RV res = retrieveAttrByteString(token, isPrivate, attr, value);
+			CK_RV res = retrieveAttrByteString(token, isPrivate, type, attr, value);
 			if (res != CKR_OK)
 			{
 				return res;

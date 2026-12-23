@@ -2368,16 +2368,11 @@ CK_RV SoftHSM::C_FindObjectsInit(CK_SESSION_HANDLE hSession, CK_ATTRIBUTE_PTR pT
 						if (pTemplate[i].ulValueLen != 0 && pTemplate[i].pValue == NULL_PTR)
 							break;
 						ByteString bsAttrValue;
-						if (isPrivateObject && attr.getByteStringValue().size() != 0)
+						if (P11Attribute::retrieveAttrByteString(token, isPrivateObject, pTemplate[i].type, attr, bsAttrValue) != CKR_OK)
 						{
-							if (!token->decrypt(attr.getByteStringValue(), bsAttrValue))
-							{
-								delete findOp;
-								return CKR_GENERAL_ERROR;
-							}
+							delete findOp;
+							return CKR_GENERAL_ERROR;
 						}
-						else
-							bsAttrValue = attr.getByteStringValue();
 
 						if (bsAttrValue.size() != pTemplate[i].ulValueLen)
 							break;
@@ -8158,7 +8153,7 @@ CK_RV SoftHSM::C_WrapKey
 				if (isKeyPrivate && keyAttr.isByteStringAttribute())
 				{
 					ByteString plain;
-					if (!token->decrypt(v1, plain))
+					if (P11Attribute::retrieveAttrByteString(token, isKeyPrivate, it->first, keyAttr, plain) != CKR_OK)
 					{
 						return CKR_GENERAL_ERROR;
 					}

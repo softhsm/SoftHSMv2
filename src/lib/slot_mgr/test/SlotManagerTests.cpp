@@ -483,3 +483,46 @@ void SlotManagerTests::testUninitialisedToken()
 	CPPUNIT_ASSERT((tokenInfo.flags & CKF_TOKEN_INITIALIZED) != CKF_TOKEN_INITIALIZED);
 }
 
+void SlotManagerTests::testPrivateObjectDates()
+{
+	// Create an empty object store
+#ifndef _WIN32
+	ObjectStore store("./testdir", DEFAULT_UMASK);
+#else
+	ObjectStore store(".\\testdir", DEFAULT_UMASK);
+#endif
+
+	// Create the slot manager
+	SlotManager slotManager(&store);
+
+	// Initialise the token and log in as the user
+	ByteString soPIN((unsigned char*)"1234", 4);
+	ByteString userPIN((unsigned char*)"1234", 4);
+	CK_UTF8CHAR label[33] = "My test token                   ";
+	Slot* slot = slotManager.getSlots()[0];
+	CPPUNIT_ASSERT(slot->initToken(soPIN, label) == CKR_OK);
+	Token* token = slot->getToken();
+	CPPUNIT_ASSERT(token->loginSO(soPIN) == CKR_OK);
+	CPPUNIT_ASSERT(token->initUserPIN(userPIN) == CKR_OK);
+	token->logout();
+	CPPUNIT_ASSERT(token->loginUser(userPIN) == CKR_OK);
+
+	ByteString date((unsigned char*)"20260102", sizeof(CK_DATE));
+	ByteString encrypted, value;
+	CPPUNIT_ASSERT(token->encrypt(date, encrypted));
+
+	// A date of a private object is stored encrypted
+	CPPUNIT_ASSERT(token->decryptAttribute(CKA_START_DATE, encrypted, value));
+	CPPUNIT_ASSERT(value == date);
+
+	// Older versions stored it in clear
+	value.wipe();
+	CPPUNIT_ASSERT(token->decryptAttribute(CKA_START_DATE, date, value));
+	CPPUNIT_ASSERT(value == date);
+	value.wipe();
+	CPPUNIT_ASSERT(token->decryptAttribute(CKA_END_DATE, date, value));
+	CPPUNIT_ASSERT(value == date);
+
+	// The other attributes of a private object are never in clear
+	CPPUNIT_ASSERT(!token->decryptAttribute(CKA_ID, date, value));
+}
