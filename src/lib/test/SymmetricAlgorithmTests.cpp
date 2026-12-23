@@ -38,6 +38,9 @@
 #include <algorithm>
 //#include <iomanip>
 #include "SymmetricAlgorithmTests.h"
+#ifdef WITH_OPENSSL
+#include <openssl/opensslv.h>
+#endif
 
 // CKA_TOKEN
 const CK_BBOOL IN_SESSION = CK_FALSE;
@@ -46,6 +49,14 @@ const CK_BBOOL IN_SESSION = CK_FALSE;
 const CK_BBOOL IS_PUBLIC = CK_FALSE;
 
 #define NR_OF_BLOCKS_IN_TEST 0x10001
+
+// Longest AES-GCM IV in bytes that the crypto backend accepts. PKCS#11 allows
+// up to 256 bytes, but OpenSSL 3 limits it to 128.
+#if defined(WITH_OPENSSL) && OPENSSL_VERSION_NUMBER >= 0x30000000L
+const CK_ULONG GCM_MAX_IV_LEN = 128;
+#else
+const CK_ULONG GCM_MAX_IV_LEN = 256;
+#endif
 
 
 CPPUNIT_TEST_SUITE_REGISTRATION(SymmetricAlgorithmTests);
@@ -1806,7 +1817,7 @@ void SymmetricAlgorithmTests::aesWrapUnwrapED(CK_MECHANISM_TYPE mechanismType, C
 #endif
 
 // Encrypt 32 zero bytes with AES-GCM; returns the C_EncryptInit/C_Encrypt result
-static CK_RV gcmEncryptZeros(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hKey, CK_BYTE_PTR pIv, CK_ULONG ulIvLen, CK_BYTE out[48])
+CK_RV SymmetricAlgorithmTests::gcmEncryptZeros(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hKey, CK_BYTE_PTR pIv, CK_ULONG ulIvLen, CK_BYTE out[48])
 {
 	CK_BYTE plain[32] = { 0 };
 	CK_ULONG outLen = 48;
@@ -1818,7 +1829,7 @@ static CK_RV gcmEncryptZeros(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hKey, 
 }
 
 // Decrypt the 48-byte output of gcmEncryptZeros; returns the C_DecryptInit/C_Decrypt result
-static CK_RV gcmDecrypt(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hKey, CK_BYTE_PTR pIv, CK_ULONG ulIvLen, CK_BYTE in[48])
+CK_RV SymmetricAlgorithmTests::gcmDecrypt(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hKey, CK_BYTE_PTR pIv, CK_ULONG ulIvLen, CK_BYTE in[48])
 {
 	CK_BYTE plain[48];
 	CK_ULONG plainLen = sizeof(plain);
@@ -1865,10 +1876,9 @@ void SymmetricAlgorithmTests::testAesGcmLongIv()
 
 		CK_BYTE outA[48], outB[48];
 		rv = gcmEncryptZeros(hSessionRO, hKey, ivA, ivLens[i], outA);
-		if (rv != CKR_OK)
+		if (ivLens[i] > GCM_MAX_IV_LEN)
 		{
-			// Only allowed above the 128-byte OpenSSL 3 limit
-			CPPUNIT_ASSERT(ivLens[i] > 128);
+			// Must be refused rather than silently truncated
 			CPPUNIT_ASSERT_EQUAL( (CK_RV)CKR_MECHANISM_INVALID, rv );
 
 			// Decryption must refuse the same IV as well
@@ -1878,6 +1888,7 @@ void SymmetricAlgorithmTests::testAesGcmLongIv()
 			CPPUNIT_ASSERT_EQUAL( (CK_RV)CKR_MECHANISM_INVALID, rv );
 			continue;
 		}
+		CPPUNIT_ASSERT_EQUAL( (CK_RV)CKR_OK, rv );
 		rv = gcmEncryptZeros(hSessionRO, hKey, ivB, ivLens[i], outB);
 		CPPUNIT_ASSERT_EQUAL( (CK_RV)CKR_OK, rv );
 		CPPUNIT_ASSERT(memcmp(outA, outB, sizeof(outA)) != 0);
@@ -2000,23 +2011,12 @@ void SymmetricAlgorithmTests::testAesEncryptDecrypt()
 			sizeof(gcmAAD),
 			16*8
 		};
-		if (gcmIvLens[i] > 128)
+		if (gcmIvLens[i] > GCM_MAX_IV_LEN)
 		{
-			// OpenSSL 3 limits the GCM IV to 128 bytes. The IV must then be
-			// refused cleanly rather than silently truncated; backends that
-			// support it (Botan, OpenSSL 1.1) must still round-trip.
-			CK_MECHANISM probeMech = { CKM_AES_GCM, &gcmParamsOtherIv, sizeof(gcmParamsOtherIv) };
-			CK_RV rv = CRYPTOKI_F_PTR( C_EncryptInit(hSessionRO, &probeMech, hKey) );
-			if (rv != CKR_OK)
-			{
-				CPPUNIT_ASSERT_EQUAL( (CK_RV)CKR_MECHANISM_INVALID, rv );
-				continue;
-			}
-			// Terminate the probe operation
-			CK_BYTE probeIn[1] = { 0 };
-			CK_BYTE probeOut[1 + 16];
-			CK_ULONG probeOutLen = sizeof(probeOut);
-			CPPUNIT_ASSERT_EQUAL( (CK_RV)CKR_OK, CRYPTOKI_F_PTR( C_Encrypt(hSessionRO, probeIn, sizeof(probeIn), probeOut, &probeOutLen) ) );
+			// Must be refused rather than silently truncated
+			CK_MECHANISM longIvMech = { CKM_AES_GCM, &gcmParamsOtherIv, sizeof(gcmParamsOtherIv) };
+			CPPUNIT_ASSERT_EQUAL( (CK_RV)CKR_MECHANISM_INVALID, CRYPTOKI_F_PTR( C_EncryptInit(hSessionRO, &longIvMech, hKey) ) );
+			continue;
 		}
 		encryptDecrypt({CKM_AES_GCM,&gcmParamsOtherIv,sizeof(gcmParamsOtherIv)},blockSize,hSessionRO,hKey,blockSize*NR_OF_BLOCKS_IN_TEST);
 	}
