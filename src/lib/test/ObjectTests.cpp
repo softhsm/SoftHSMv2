@@ -2131,6 +2131,78 @@ void ObjectTests::testGenerateKeys()
 	CPPUNIT_ASSERT_EQUAL(CKR_OK, rv);
 }
 
+void ObjectTests::testPrivateTemplateParameterSet()
+{
+	CK_RV rv;
+	CK_SESSION_HANDLE hSession;
+	CK_BBOOL bTrue = CK_TRUE;
+	CK_BBOOL bFalse = CK_FALSE;
+
+	// Just make sure that we finalize any previous tests
+	CRYPTOKI_F_PTR( C_Finalize(NULL_PTR) );
+
+	rv = CRYPTOKI_F_PTR( C_Initialize(NULL_PTR) );
+	CPPUNIT_ASSERT_EQUAL(CKR_OK, rv);
+	rv = CRYPTOKI_F_PTR( C_OpenSession(m_initializedTokenSlotID, CKF_SERIAL_SESSION | CKF_RW_SESSION, NULL_PTR, NULL_PTR, &hSession) );
+	CPPUNIT_ASSERT_EQUAL(CKR_OK, rv);
+	rv = CRYPTOKI_F_PTR( C_Login(hSession,CKU_USER,m_userPin1,m_userPin1Length) );
+	CPPUNIT_ASSERT_EQUAL(CKR_OK, rv);
+
+	struct {
+		const char* name;
+		CK_MECHANISM_TYPE mechanism;
+		CK_ULONG parameterSet;
+		CK_ULONG otherParameterSet;
+	} keyPairs[] = {
+#ifdef WITH_ML_DSA
+		{ "ML-DSA", CKM_ML_DSA_KEY_PAIR_GEN, CKP_ML_DSA_44, CKP_ML_DSA_87 },
+#endif
+#ifdef WITH_SLH_DSA
+		{ "SLH-DSA", CKM_SLH_DSA_KEY_PAIR_GEN, CKP_SLH_DSA_SHA2_128F, CKP_SLH_DSA_SHA2_256F },
+#endif
+#ifdef WITH_ML_KEM
+		{ "ML-KEM", CKM_ML_KEM_KEY_PAIR_GEN, CKP_ML_KEM_512, CKP_ML_KEM_1024 },
+#endif
+		{ NULL, 0, 0, 0 }
+	};
+	for (size_t i = 0; keyPairs[i].name != NULL; i++)
+	{
+		CK_MECHANISM mechanism = { keyPairs[i].mechanism, NULL_PTR, 0 };
+		CK_ULONG privateParameterSet = keyPairs[i].parameterSet;
+		CK_ATTRIBUTE pukAttribs[] = {
+			{ CKA_TOKEN, &bFalse, sizeof(bFalse) },
+			{ CKA_PARAMETER_SET, &keyPairs[i].parameterSet, sizeof(CK_ULONG) }
+		};
+		CK_ATTRIBUTE prkAttribs[] = {
+			{ CKA_TOKEN, &bFalse, sizeof(bFalse) },
+			{ CKA_PRIVATE, &bTrue, sizeof(bTrue) },
+			{ CKA_PARAMETER_SET, &privateParameterSet, sizeof(privateParameterSet) }
+		};
+		CK_OBJECT_HANDLE hPuk = CK_INVALID_HANDLE, hPrk = CK_INVALID_HANDLE;
+
+		// The parameter set of the public key template is accepted
+		rv = CRYPTOKI_F_PTR( C_GenerateKeyPair(hSession, &mechanism,
+							 pukAttribs, sizeof(pukAttribs)/sizeof(CK_ATTRIBUTE),
+							 prkAttribs, sizeof(prkAttribs)/sizeof(CK_ATTRIBUTE),
+							 &hPuk, &hPrk) );
+		CPPUNIT_ASSERT_EQUAL_MESSAGE(keyPairs[i].name, CKR_OK, rv);
+		CK_ULONG stored = 0;
+		CK_ATTRIBUTE query = { CKA_PARAMETER_SET, &stored, sizeof(stored) };
+		rv = CRYPTOKI_F_PTR( C_GetAttributeValue(hSession, hPrk, &query, 1) );
+		CPPUNIT_ASSERT_EQUAL_MESSAGE(keyPairs[i].name, CKR_OK, rv);
+		CPPUNIT_ASSERT_EQUAL_MESSAGE(keyPairs[i].name, keyPairs[i].parameterSet, stored);
+
+		// Another one is not
+		privateParameterSet = keyPairs[i].otherParameterSet;
+		rv = CRYPTOKI_F_PTR( C_GenerateKeyPair(hSession, &mechanism,
+							 pukAttribs, sizeof(pukAttribs)/sizeof(CK_ATTRIBUTE),
+							 prkAttribs, sizeof(prkAttribs)/sizeof(CK_ATTRIBUTE),
+							 &hPuk, &hPrk) );
+		CPPUNIT_ASSERT_EQUAL_MESSAGE(keyPairs[i].name, CKR_TEMPLATE_INCONSISTENT, rv);
+		CPPUNIT_ASSERT_EQUAL_MESSAGE(keyPairs[i].name, (CK_OBJECT_HANDLE)CK_INVALID_HANDLE, hPrk);
+	}
+}
+
 void ObjectTests::testCreateCertificates()
 {
 	CK_RV rv;
