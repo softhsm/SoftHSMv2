@@ -68,6 +68,9 @@ public:
 	// Update the value if allowed
 	CK_RV update(Token *token, bool isPrivate, CK_VOID_PTR pValue, CK_ULONG ulValueLen, int op);
 
+	// Retrieve the plain value of a byte string attribute
+	static CK_RV retrieveAttrByteString(Token *token, bool isPrivate, CK_ATTRIBUTE_TYPE type, const OSAttribute& attr, ByteString& value);
+
 	// Checks are determined by footnotes from table 10 under section 4.2 in the PKCS#11 v2.40 spec.
 	// Table 10 contains common footnotes for object attribute tables that determine the checks to perform on attributes.
 	// There are also checks not in table 10 that have been added here to allow enforcing additional contraints.
@@ -122,9 +125,6 @@ protected:
 
 	// Update the value if allowed
 	virtual CK_RV updateAttr(Token *token, bool isPrivate, CK_VOID_PTR pValue, CK_ULONG ulValueLen, int op);
-
-	// Retrieve the plain value of a byte string attribute
-	CK_RV retrieveAttrByteString(Token *token, bool isPrivate, const OSAttribute& attr, ByteString& value);
 
 	// Helper functions
 	bool isModifiable();

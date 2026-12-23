@@ -96,6 +96,9 @@ public:
 	// Decrypt the supplied data
 	bool decrypt(const ByteString& encrypted, ByteString& plaintext);
 
+	// Decrypt the value of an attribute of a private object
+	bool decryptAttribute(CK_ATTRIBUTE_TYPE type, const ByteString& encrypted, ByteString& plaintext);
+
 	// Encrypt the supplied data
 	bool encrypt(const ByteString& plaintext, ByteString& encrypted);
 

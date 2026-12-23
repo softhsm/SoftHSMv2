@@ -575,6 +575,18 @@ bool Token::decrypt(const ByteString &encrypted, ByteString &plaintext)
 	return sdm->decrypt(encrypted,plaintext);
 }
 
+bool Token::decryptAttribute(CK_ATTRIBUTE_TYPE type, const ByteString &encrypted, ByteString &plaintext)
+{
+	// Older versions stored the dates of private objects in clear
+	if ((type == CKA_START_DATE || type == CKA_END_DATE) && encrypted.size() == sizeof(CK_DATE))
+	{
+		plaintext = encrypted;
+		return true;
+	}
+
+	return decrypt(encrypted, plaintext);
+}
+
 bool Token::encrypt(const ByteString &plaintext, ByteString &encrypted)
 {
 	// Lock access to the token
