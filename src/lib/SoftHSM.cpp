@@ -9823,8 +9823,6 @@ CK_RV SoftHSM::C_DecapsulateKey
 
 	if (cipher->decapsulate(privateKey, cipherText, &secret, keyType, mech))
 	{
-		DEBUG_MSG("secret: %s", secret->getKeyBits().hex_str().c_str());
-
 		// Create the secret object using C_CreateObject
 		const CK_ULONG maxAttribs = 32;
 		CK_OBJECT_CLASS objClass = CKO_SECRET_KEY;
