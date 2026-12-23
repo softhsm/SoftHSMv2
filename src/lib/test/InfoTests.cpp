@@ -317,6 +317,18 @@ void InfoTests::testGetMechanismInfo()
 		CPPUNIT_ASSERT(rv == CKR_OK);
 	}
 
+#ifdef WITH_ML_KEM
+	// The key sizes of the ML-KEM mechanisms are those of the public keys
+	rv = CRYPTOKI_F_PTR( C_GetMechanismInfo(m_initializedTokenSlotID, CKM_ML_KEM_KEY_PAIR_GEN, &info) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	CPPUNIT_ASSERT_EQUAL((CK_ULONG)800, info.ulMinKeySize);
+	CPPUNIT_ASSERT_EQUAL((CK_ULONG)1568, info.ulMaxKeySize);
+	rv = CRYPTOKI_F_PTR( C_GetMechanismInfo(m_initializedTokenSlotID, CKM_ML_KEM, &info) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	CPPUNIT_ASSERT_EQUAL((CK_ULONG)800, info.ulMinKeySize);
+	CPPUNIT_ASSERT_EQUAL((CK_ULONG)1568, info.ulMaxKeySize);
+#endif
+
 	free(pMechanismList);
 
 	CRYPTOKI_F_PTR( C_Finalize(NULL_PTR) );

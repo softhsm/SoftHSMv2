@@ -109,12 +109,12 @@ bool OSSLMLKEM::decrypt(PrivateKey* /* privateKey */, const ByteString& /* encry
 
 unsigned long OSSLMLKEM::getMinKeySize()
 {
-	return MLKEMParameters::ML_KEM_512_PRIV_LENGTH;
+	return MLKEMParameters::ML_KEM_512_PUB_LENGTH;
 }
 
 unsigned long OSSLMLKEM::getMaxKeySize()
 {
-	return MLKEMParameters::ML_KEM_1024_PRIV_LENGTH;
+	return MLKEMParameters::ML_KEM_1024_PUB_LENGTH;
 }
 
 bool OSSLMLKEM::checkEncryptedDataSize(PrivateKey */*privateKey*/, const ByteString &/*encryptedData*/, int */*errorCode*/)
