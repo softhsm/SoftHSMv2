@@ -1787,9 +1787,9 @@ struct ck_ccm_message_params {
 
 struct ck_ccm_params {
   unsigned long data_len;
-  unsigned char *nonce;
+  unsigned char *nonce_ptr;
   unsigned long nonce_len;
-  unsigned char *aad;
+  unsigned char *aad_ptr;
   unsigned long aad_len;
   unsigned long mac_len;
 };

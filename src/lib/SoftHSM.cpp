@@ -907,6 +907,7 @@ void SoftHSM::prepareSupportedMechanisms(std::map<std::string, CK_MECHANISM_TYPE
 	t["CKM_AES_CBC_PAD"]		= CKM_AES_CBC_PAD;
 	t["CKM_AES_CTR"]		= CKM_AES_CTR;
 	t["CKM_AES_GCM"]		= CKM_AES_GCM;
+	t["CKM_AES_CCM"]		= CKM_AES_CCM;
 	t["CKM_AES_KEY_WRAP"]		= CKM_AES_KEY_WRAP;
 #ifdef HAVE_AES_KEY_WRAP_PAD
 	t["CKM_AES_KEY_WRAP_PAD"]	= CKM_AES_KEY_WRAP_PAD;
@@ -1404,6 +1405,7 @@ CK_RV SoftHSM::C_GetMechanismInfo(CK_SLOT_ID slotID, CK_MECHANISM_TYPE type, CK_
 		case CKM_AES_ECB:
 		case CKM_AES_CTR:
 		case CKM_AES_GCM:
+		case CKM_AES_CCM:
 			pInfo->ulMinKeySize = 16;
 			pInfo->ulMaxKeySize = 32;
 			pInfo->flags |= CKF_ENCRYPT | CKF_DECRYPT;
@@ -2480,6 +2482,7 @@ static bool isSymMechanism(CK_MECHANISM_PTR pMechanism)
 		case CKM_AES_CBC_PAD:
 		case CKM_AES_CTR:
 		case CKM_AES_GCM:
+		case CKM_AES_CCM:
 		case CKM_CHACHA20_POLY1305:
 			return true;
 		default:
@@ -2545,6 +2548,7 @@ CK_RV SoftHSM::SymEncryptInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMech
 	size_t counterBits = 0;
 	ByteString aad;
 	size_t tagBytes = 0;
+	size_t dataLen = 0;
 	switch(pMechanism->mechanism) {
 #ifndef WITH_FIPS
 		case CKM_DES_ECB:
@@ -2716,6 +2720,49 @@ CK_RV SoftHSM::SymEncryptInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMech
 			}
 			tagBytes = tagBytes / 8;
 			break;
+		case CKM_AES_CCM:
+			if (keyType != CKK_AES)
+				return CKR_KEY_TYPE_INCONSISTENT;
+			algo = SymAlgo::AES;
+			mode = SymMode::CCM;
+			if (pMechanism->pParameter == NULL_PTR ||
+			    pMechanism->ulParameterLen != sizeof(CK_CCM_PARAMS))
+			{
+				DEBUG_MSG("CCM mode requires parameters");
+				return CKR_ARGUMENTS_BAD;
+			}
+			if (CK_CCM_PARAMS_PTR(pMechanism->pParameter)->ulNonceLen < 7 ||
+			    CK_CCM_PARAMS_PTR(pMechanism->pParameter)->ulNonceLen > 13 ||
+			    CK_CCM_PARAMS_PTR(pMechanism->pParameter)->pNonce == NULL_PTR)
+			{
+				DEBUG_MSG("CCM mode requires a nonce of 7 to 13 bytes");
+				return CKR_MECHANISM_PARAM_INVALID;
+			}
+			if (CK_CCM_PARAMS_PTR(pMechanism->pParameter)->ulAADLen > 0 &&
+			    CK_CCM_PARAMS_PTR(pMechanism->pParameter)->pAAD == NULL_PTR)
+			{
+				DEBUG_MSG("CCM mode requires AAD when AAD length is not zero");
+				return CKR_MECHANISM_PARAM_INVALID;
+			}
+			tagBytes = CK_CCM_PARAMS_PTR(pMechanism->pParameter)->ulMACLen;
+			if (tagBytes < 4 || tagBytes > 16 || tagBytes % 2 != 0)
+			{
+				DEBUG_MSG("Invalid ulMACLen value");
+				return CKR_MECHANISM_PARAM_INVALID;
+			}
+			iv.resize(CK_CCM_PARAMS_PTR(pMechanism->pParameter)->ulNonceLen);
+			memcpy(&iv[0], CK_CCM_PARAMS_PTR(pMechanism->pParameter)->pNonce, iv.size());
+			// The data length is stored in the 15 - ulNonceLen bytes of the length field
+			dataLen = CK_CCM_PARAMS_PTR(pMechanism->pParameter)->ulDataLen;
+			if (15 - iv.size() < sizeof(dataLen) && (dataLen >> (8 * (15 - iv.size()))) != 0)
+			{
+				DEBUG_MSG("Invalid ulDataLen value");
+				return CKR_MECHANISM_PARAM_INVALID;
+			}
+			aad.resize(CK_CCM_PARAMS_PTR(pMechanism->pParameter)->ulAADLen);
+			if (aad.size() > 0)
+				memcpy(&aad[0], CK_CCM_PARAMS_PTR(pMechanism->pParameter)->pAAD, aad.size());
+			break;
 		case CKM_CHACHA20_POLY1305:
 			if (keyType != CKK_CHACHA20)
 				return CKR_KEY_TYPE_INCONSISTENT;
@@ -2781,7 +2828,7 @@ CK_RV SoftHSM::SymEncryptInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMech
 	secretkey->setBitLen(secretkey->getKeyBits().size() * bb);
 
 	// Initialize encryption
-	if (!cipher->encryptInit(secretkey, mode, iv, padding, counterBits, aad, tagBytes))
+	if (!cipher->encryptInit(secretkey, mode, iv, padding, counterBits, aad, tagBytes, dataLen))
 	{
 		cipher->recycleKey(secretkey);
 		CryptoFactory::i()->recycleSymmetricAlgorithm(cipher);
@@ -2974,7 +3021,7 @@ static CK_RV SymEncrypt(Session* session, CK_BYTE_PTR pData, CK_ULONG ulDataLen,
 			maxSize = ulDataLen + cipher->getBlockSize();
 		}
 	}
-	if (!cipher->checkMaximumBytes(ulDataLen))
+	if (!cipher->checkMaximumBytes(ulDataLen) || !cipher->checkDataLen(ulDataLen))
 	{
 		session->resetOp();
 		return CKR_DATA_LEN_RANGE;
@@ -3140,6 +3187,11 @@ static CK_RV SymEncryptUpdate(Session* session, CK_BYTE_PTR pData, CK_ULONG ulDa
 		int nrOfBlocks = (ulDataLen + remainingSize) / blockSize;
 		maxSize = nrOfBlocks * blockSize;
 	}
+	// CCM returns all the encrypted data in final
+	if (cipher->getCipherMode() == SymMode::CCM)
+	{
+		maxSize = 0;
+	}
 	if (!cipher->checkMaximumBytes(ulDataLen))
 	{
 		session->resetOp();
@@ -3246,6 +3298,11 @@ static CK_RV SymEncryptFinal(Session* session, CK_BYTE_PTR pEncryptedData, CK_UL
 		}
 		// when padding: an integral of the block size that is longer than the remaining data.
 		size = isPadding ? ((remainingSize + blockSize) / blockSize) * blockSize : remainingSize;
+	}
+	if (!cipher->checkDataLen(0))
+	{
+		session->resetOp();
+		return CKR_DATA_LEN_RANGE;
 	}
 
 	// Give required output buffer size.
@@ -3377,6 +3434,7 @@ CK_RV SoftHSM::SymDecryptInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMech
 	size_t counterBits = 0;
 	ByteString aad;
 	size_t tagBytes = 0;
+	size_t dataLen = 0;
 	switch(pMechanism->mechanism) {
 #ifndef WITH_FIPS
 		case CKM_DES_ECB:
@@ -3548,6 +3606,49 @@ CK_RV SoftHSM::SymDecryptInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMech
 			}
 			tagBytes = tagBytes / 8;
 			break;
+		case CKM_AES_CCM:
+			if (keyType != CKK_AES)
+				return CKR_KEY_TYPE_INCONSISTENT;
+			algo = SymAlgo::AES;
+			mode = SymMode::CCM;
+			if (pMechanism->pParameter == NULL_PTR ||
+			    pMechanism->ulParameterLen != sizeof(CK_CCM_PARAMS))
+			{
+				DEBUG_MSG("CCM mode requires parameters");
+				return CKR_ARGUMENTS_BAD;
+			}
+			if (CK_CCM_PARAMS_PTR(pMechanism->pParameter)->ulNonceLen < 7 ||
+			    CK_CCM_PARAMS_PTR(pMechanism->pParameter)->ulNonceLen > 13 ||
+			    CK_CCM_PARAMS_PTR(pMechanism->pParameter)->pNonce == NULL_PTR)
+			{
+				DEBUG_MSG("CCM mode requires a nonce of 7 to 13 bytes");
+				return CKR_MECHANISM_PARAM_INVALID;
+			}
+			if (CK_CCM_PARAMS_PTR(pMechanism->pParameter)->ulAADLen > 0 &&
+			    CK_CCM_PARAMS_PTR(pMechanism->pParameter)->pAAD == NULL_PTR)
+			{
+				DEBUG_MSG("CCM mode requires AAD when AAD length is not zero");
+				return CKR_MECHANISM_PARAM_INVALID;
+			}
+			tagBytes = CK_CCM_PARAMS_PTR(pMechanism->pParameter)->ulMACLen;
+			if (tagBytes < 4 || tagBytes > 16 || tagBytes % 2 != 0)
+			{
+				DEBUG_MSG("Invalid ulMACLen value");
+				return CKR_MECHANISM_PARAM_INVALID;
+			}
+			iv.resize(CK_CCM_PARAMS_PTR(pMechanism->pParameter)->ulNonceLen);
+			memcpy(&iv[0], CK_CCM_PARAMS_PTR(pMechanism->pParameter)->pNonce, iv.size());
+			// The data length is stored in the 15 - ulNonceLen bytes of the length field
+			dataLen = CK_CCM_PARAMS_PTR(pMechanism->pParameter)->ulDataLen;
+			if (15 - iv.size() < sizeof(dataLen) && (dataLen >> (8 * (15 - iv.size()))) != 0)
+			{
+				DEBUG_MSG("Invalid ulDataLen value");
+				return CKR_MECHANISM_PARAM_INVALID;
+			}
+			aad.resize(CK_CCM_PARAMS_PTR(pMechanism->pParameter)->ulAADLen);
+			if (aad.size() > 0)
+				memcpy(&aad[0], CK_CCM_PARAMS_PTR(pMechanism->pParameter)->pAAD, aad.size());
+			break;
 		case CKM_CHACHA20_POLY1305:
 			if (keyType != CKK_CHACHA20)
 				return CKR_KEY_TYPE_INCONSISTENT;
@@ -3613,7 +3714,7 @@ CK_RV SoftHSM::SymDecryptInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMech
 	secretkey->setBitLen(secretkey->getKeyBits().size() * bb);
 
 	// Initialize decryption
-	if (!cipher->decryptInit(secretkey, mode, iv, padding, counterBits, aad, tagBytes))
+	if (!cipher->decryptInit(secretkey, mode, iv, padding, counterBits, aad, tagBytes, dataLen))
 	{
 		cipher->recycleKey(secretkey);
 		CryptoFactory::i()->recycleSymmetricAlgorithm(cipher);
@@ -3796,22 +3897,29 @@ static CK_RV SymDecrypt(Session* session, CK_BYTE_PTR pEncryptedData, CK_ULONG u
 		session->resetOp();
 		return CKR_ENCRYPTED_DATA_LEN_RANGE;
 	}
-	if (!cipher->checkMaximumBytes(ulEncryptedDataLen))
+	if (!cipher->checkMaximumBytes(ulEncryptedDataLen) || !cipher->checkDataLen(ulEncryptedDataLen))
 	{
 		session->resetOp();
 		return CKR_ENCRYPTED_DATA_LEN_RANGE;
 	}
 
+	// CCM returns the data without the tag
+	CK_ULONG maxSize = ulEncryptedDataLen;
+	if (cipher->getCipherMode() == SymMode::CCM)
+	{
+		maxSize -= cipher->getTagBytes();
+	}
+
 	if (pData == NULL_PTR)
 	{
-		*pulDataLen = ulEncryptedDataLen;
+		*pulDataLen = maxSize;
 		return CKR_OK;
 	}
 
 	// Check buffer size
-	if (*pulDataLen < ulEncryptedDataLen)
+	if (*pulDataLen < maxSize)
 	{
-		*pulDataLen = ulEncryptedDataLen;
+		*pulDataLen = maxSize;
 		return CKR_BUFFER_TOO_SMALL;
 	}
 
@@ -3834,9 +3942,9 @@ static CK_RV SymDecrypt(Session* session, CK_BYTE_PTR pEncryptedData, CK_ULONG u
 		return CKR_ENCRYPTED_DATA_INVALID;
 	}
 	data += dataFinal;
-	if (data.size() > ulEncryptedDataLen)
+	if (data.size() > maxSize)
 	{
-		data.resize(ulEncryptedDataLen);
+		data.resize(maxSize);
 	}
 
 	if (data.size() != 0)
@@ -3965,6 +4073,11 @@ static CK_RV SymDecryptUpdate(Session* session, CK_BYTE_PTR pEncryptedData, CK_U
 		int nrOfBlocks = (ulEncryptedDataLen + remainingSize - paddingAdjustByte) / blockSize;
 		maxSize = nrOfBlocks * blockSize;
 	}
+	// CCM returns all the data in final
+	if (cipher->getCipherMode() == SymMode::CCM)
+	{
+		maxSize = 0;
+	}
 	if (!cipher->checkMaximumBytes(ulEncryptedDataLen))
 	{
 		session->resetOp();
@@ -4071,6 +4184,16 @@ static CK_RV SymDecryptFinal(Session* session, CK_BYTE_PTR pDecryptedData, CK_UL
 		// It is at least one padding byte. If no padding the all remains will be returned.
 		size_t paddingAdjustByte = cipher->getPaddingMode() ? 1 : 0;
 		size = remainingSize - paddingAdjustByte;
+	}
+	if (!cipher->checkDataLen(0))
+	{
+		session->resetOp();
+		return CKR_ENCRYPTED_DATA_LEN_RANGE;
+	}
+	// CCM returns the data without the tag
+	if (cipher->getCipherMode() == SymMode::CCM)
+	{
+		size -= cipher->getTagBytes();
 	}
 
 	// Give required output buffer size.
