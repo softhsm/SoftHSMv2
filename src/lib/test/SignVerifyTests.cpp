@@ -2468,6 +2468,64 @@ void SignVerifyTests::testRsaRawSignRequiresDecrypt()
 	CRYPTOKI_F_PTR( C_CloseSession(hSession) );
 }
 
+// A Final call on a single-part operation should be rejected and should terminate the operation.
+void SignVerifyTests::testSinglePartRejectedFinal()
+{
+	CK_RV rv;
+	CK_SESSION_HANDLE hSession;
+
+	// Make sure that we finalize any previous tests
+	CRYPTOKI_F_PTR( C_Finalize(NULL_PTR) );
+
+	rv = CRYPTOKI_F_PTR( C_Initialize(NULL_PTR) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	rv = CRYPTOKI_F_PTR( C_OpenSession(m_initializedTokenSlotID, CKF_SERIAL_SESSION | CKF_RW_SESSION, NULL_PTR, NULL_PTR, &hSession) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	rv = CRYPTOKI_F_PTR( C_Login(hSession, CKU_USER, m_userPin1, m_userPin1Length) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	CK_OBJECT_HANDLE hPuk = CK_INVALID_HANDLE, hPrk = CK_INVALID_HANDLE;
+	rv = generateRSA(hSession, IN_SESSION, IS_PUBLIC, IN_SESSION, IS_PUBLIC, hPuk, hPrk);
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	// CKM_RSA_PKCS only supports single-part signing and verification
+	CK_MECHANISM mechanism = { CKM_RSA_PKCS, NULL_PTR, 0 };
+	CK_BYTE data[] = { 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08 };
+	CK_BYTE signature[512];
+	CK_ULONG ulSignatureLen;
+
+	// The final call should give an "operation not initialized" error.
+	rv = CRYPTOKI_F_PTR( C_SignInit(hSession, &mechanism, hPrk) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	ulSignatureLen = sizeof(signature);
+	rv = CRYPTOKI_F_PTR( C_SignFinal(hSession, signature, &ulSignatureLen) );
+	CPPUNIT_ASSERT_EQUAL((CK_RV) CKR_OPERATION_NOT_INITIALIZED, rv);
+
+	// The operation should have terminated properly, so we can still sign.
+	rv = CRYPTOKI_F_PTR( C_SignInit(hSession, &mechanism, hPrk) );
+	CPPUNIT_ASSERT_EQUAL((CK_RV) CKR_OK, rv);
+	ulSignatureLen = sizeof(signature);
+	rv = CRYPTOKI_F_PTR( C_Sign(hSession, data, sizeof(data), signature, &ulSignatureLen) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	// The final call should give an "operation not initialized" error.
+	rv = CRYPTOKI_F_PTR( C_VerifyInit(hSession, &mechanism, hPuk) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	rv = CRYPTOKI_F_PTR( C_VerifyFinal(hSession, signature, ulSignatureLen) );
+	CPPUNIT_ASSERT_EQUAL((CK_RV) CKR_OPERATION_NOT_INITIALIZED, rv);
+
+	// Again, the operation should have terminated properly, so we can still verify.
+	rv = CRYPTOKI_F_PTR( C_VerifyInit(hSession, &mechanism, hPuk) );
+	CPPUNIT_ASSERT_EQUAL((CK_RV) CKR_OK, rv);
+	rv = CRYPTOKI_F_PTR( C_Verify(hSession, data, sizeof(data), signature, ulSignatureLen) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	CRYPTOKI_F_PTR( C_Logout(hSession) );
+	CRYPTOKI_F_PTR( C_CloseSession(hSession) );
+}
+
 // Issue #900: an operation started with a private key does not survive
 // C_Logout, while operations that do not use a private object do.
 void SignVerifyTests::testOperationAfterLogout()

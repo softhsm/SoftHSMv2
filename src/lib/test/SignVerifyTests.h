@@ -76,6 +76,7 @@ class SignVerifyTests : public TestsBase
 	CPPUNIT_TEST(testVerifyInitWrongKeyType);
 	CPPUNIT_TEST(testRsaRawDataTooLong);
 	CPPUNIT_TEST(testRsaRawSignRequiresDecrypt);
+	CPPUNIT_TEST(testSinglePartRejectedFinal);
 	CPPUNIT_TEST(testOperationAfterLogout);
 	CPPUNIT_TEST(testInvalidKeyHandle);
 	CPPUNIT_TEST_SUITE_END();
@@ -113,6 +114,7 @@ public:
 	void testVerifyInitWrongKeyType();
 	void testRsaRawDataTooLong();
 	void testRsaRawSignRequiresDecrypt();
+	void testSinglePartRejectedFinal();
 	void testOperationAfterLogout();
 	void testInvalidKeyHandle();
 
