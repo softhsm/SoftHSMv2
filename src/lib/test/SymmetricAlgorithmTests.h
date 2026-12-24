@@ -44,6 +44,9 @@ class SymmetricAlgorithmTests : public TestsBase
 	CPPUNIT_TEST_SUITE(SymmetricAlgorithmTests);
 	CPPUNIT_TEST(testAesEncryptDecrypt);
 	CPPUNIT_TEST(testAesGcmLongIv);
+	CPPUNIT_TEST(testAesCcmEncryptDecrypt);
+	CPPUNIT_TEST(testAesCcmKnownAnswer);
+	CPPUNIT_TEST(testAesCcmParamValidation);
 	CPPUNIT_TEST(testChaCha20Poly1305EncryptDecrypt);
 	CPPUNIT_TEST(testChaCha20Poly1305KnownAnswer);
 	CPPUNIT_TEST(testChaCha20KeyAndParamValidation);
@@ -67,6 +70,9 @@ public:
 	
 	void testAesEncryptDecrypt();
 	void testAesGcmLongIv();
+	void testAesCcmEncryptDecrypt();
+	void testAesCcmKnownAnswer();
+	void testAesCcmParamValidation();
 	void testChaCha20Poly1305EncryptDecrypt();
 	void testChaCha20Poly1305KnownAnswer();
 	void testChaCha20KeyAndParamValidation();

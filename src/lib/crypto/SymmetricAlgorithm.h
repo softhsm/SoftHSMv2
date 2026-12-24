@@ -60,6 +60,7 @@ struct SymMode
 		CTR,
 		ECB,
 		GCM,
+		CCM,
 		OFB,
 		ChaCha20Poly1305
 	};
@@ -85,12 +86,12 @@ public:
 	virtual ~SymmetricAlgorithm() { }
 
 	// Encryption functions
-	virtual bool encryptInit(const SymmetricKey* key, const SymMode::Type mode = SymMode::CBC, const ByteString& IV = ByteString(), bool padding = true, size_t counterBits = 0, const ByteString& aad = ByteString(), size_t tagBytes = 0);
+	virtual bool encryptInit(const SymmetricKey* key, const SymMode::Type mode = SymMode::CBC, const ByteString& IV = ByteString(), bool padding = true, size_t counterBits = 0, const ByteString& aad = ByteString(), size_t tagBytes = 0, size_t dataLen = 0);
 	virtual bool encryptUpdate(const ByteString& data, ByteString& encryptedData);
 	virtual bool encryptFinal(ByteString& encryptedData);
 
 	// Decryption functions
-	virtual bool decryptInit(const SymmetricKey* key, const SymMode::Type mode = SymMode::CBC, const ByteString& IV = ByteString(), bool padding = true, size_t counterBits = 0, const ByteString& aad = ByteString(), size_t tagBytes = 0);
+	virtual bool decryptInit(const SymmetricKey* key, const SymMode::Type mode = SymMode::CBC, const ByteString& IV = ByteString(), bool padding = true, size_t counterBits = 0, const ByteString& aad = ByteString(), size_t tagBytes = 0, size_t dataLen = 0);
 	virtual bool decryptUpdate(const ByteString& encryptedData, ByteString& data);
 	virtual bool decryptFinal(ByteString& data);
 
@@ -113,6 +114,7 @@ public:
 	virtual bool isStreamCipher();
 	virtual bool isBlockCipher();
 	virtual bool checkMaximumBytes(unsigned long bytes) = 0;
+	virtual bool checkDataLen(unsigned long bytes);
 
 protected:
 	// The current key
@@ -129,6 +131,9 @@ protected:
 
 	// The current tag bytes
 	size_t currentTagBytes;
+
+	// The current data length (CCM)
+	size_t currentDataLen;
 
 	// The current operation
 	enum

@@ -41,11 +41,12 @@ SymmetricAlgorithm::SymmetricAlgorithm()
 	currentPaddingMode = true;
 	currentCounterBits = 0;
 	currentTagBytes = 0;
+	currentDataLen = 0;
 	currentOperation = NONE;
 	currentBufferSize = 0;
 }
 
-bool SymmetricAlgorithm::encryptInit(const SymmetricKey* key, const SymMode::Type mode /* = SymMode::CBC */, const ByteString& /*IV = ByteString() */, bool padding /* = true */, size_t counterBits /* = 0 */, const ByteString& /*aad = ByteString()*/, size_t tagBytes /* = 0 */)
+bool SymmetricAlgorithm::encryptInit(const SymmetricKey* key, const SymMode::Type mode /* = SymMode::CBC */, const ByteString& /*IV = ByteString() */, bool padding /* = true */, size_t counterBits /* = 0 */, const ByteString& /*aad = ByteString()*/, size_t tagBytes /* = 0 */, size_t dataLen /* = 0 */)
 {
 	if ((key == NULL) || (currentOperation != NONE))
 	{
@@ -57,8 +58,10 @@ bool SymmetricAlgorithm::encryptInit(const SymmetricKey* key, const SymMode::Typ
 	currentPaddingMode = padding;
 	currentCounterBits = counterBits;
 	currentTagBytes = tagBytes;
+	currentDataLen = dataLen;
 	currentOperation = ENCRYPT;
 	currentBufferSize = 0;
+	currentAEADBuffer.wipe();
 
 	return true;
 }
@@ -82,18 +85,22 @@ bool SymmetricAlgorithm::encryptFinal(ByteString& /*encryptedData*/)
 		return false;
 	}
 
+	bool rv = checkDataLen(0);
+
 	currentKey = NULL;
 	currentCipherMode = SymMode::Unknown;
 	currentPaddingMode = true;
 	currentCounterBits = 0;
 	currentTagBytes = 0;
+	currentDataLen = 0;
 	currentOperation = NONE;
 	currentBufferSize = 0;
+	currentAEADBuffer.wipe();
 
-	return true;
+	return rv;
 }
 
-bool SymmetricAlgorithm::decryptInit(const SymmetricKey* key, const SymMode::Type mode /* = SymMode::CBC */, const ByteString& /*IV = ByteString() */, bool padding /* = true */, size_t counterBits /* = 0 */, const ByteString& /*aad = ByteString()*/, size_t tagBytes /* = 0 */)
+bool SymmetricAlgorithm::decryptInit(const SymmetricKey* key, const SymMode::Type mode /* = SymMode::CBC */, const ByteString& /*IV = ByteString() */, bool padding /* = true */, size_t counterBits /* = 0 */, const ByteString& /*aad = ByteString()*/, size_t tagBytes /* = 0 */, size_t dataLen /* = 0 */)
 {
 	if ((key == NULL) || (currentOperation != NONE))
 	{
@@ -105,6 +112,7 @@ bool SymmetricAlgorithm::decryptInit(const SymmetricKey* key, const SymMode::Typ
 	currentPaddingMode = padding;
 	currentCounterBits = counterBits;
 	currentTagBytes = tagBytes;
+	currentDataLen = dataLen;
 	currentOperation = DECRYPT;
 	currentBufferSize = 0;
 	currentAEADBuffer.wipe();
@@ -121,7 +129,7 @@ bool SymmetricAlgorithm::decryptUpdate(const ByteString& encryptedData, ByteStri
 	}
 
 	currentBufferSize += encryptedData.size();
-	if (currentCipherMode == SymMode::GCM || currentCipherMode == SymMode::ChaCha20Poly1305) {
+	if (currentCipherMode == SymMode::GCM || currentCipherMode == SymMode::CCM || currentCipherMode == SymMode::ChaCha20Poly1305) {
 		currentAEADBuffer += encryptedData;
 	}
 
@@ -135,16 +143,19 @@ bool SymmetricAlgorithm::decryptFinal(ByteString& /*data*/)
 		return false;
 	}
 
+	bool rv = checkDataLen(0);
+
 	currentKey = NULL;
 	currentCipherMode = SymMode::Unknown;
 	currentPaddingMode = true;
 	currentCounterBits = 0;
 	currentTagBytes = 0;
+	currentDataLen = 0;
 	currentOperation = NONE;
 	currentBufferSize = 0;
 	currentAEADBuffer.wipe();
 
-	return true;
+	return rv;
 }
 
 // Key factory
@@ -207,6 +218,7 @@ bool SymmetricAlgorithm::isStreamCipher()
 		case SymMode::CFB:
 		case SymMode::CTR:
 		case SymMode::GCM:
+		case SymMode::CCM:
 		case SymMode::OFB:
 		case SymMode::ChaCha20Poly1305:
 			return true;
@@ -229,4 +241,18 @@ bool SymmetricAlgorithm::isBlockCipher()
 	}
 
 	return false;
+}
+
+// Check if more bytes of data complete the data length given at init (CCM)
+bool SymmetricAlgorithm::checkDataLen(unsigned long bytes)
+{
+	if (currentCipherMode != SymMode::CCM) return true;
+
+	unsigned long total = currentBufferSize + bytes;
+	if (total < bytes) return false;
+
+	// The encrypted data ends with the tag
+	size_t tagBytes = (currentOperation == DECRYPT) ? currentTagBytes : 0;
+
+	return total >= tagBytes && total - tagBytes == currentDataLen;
 }

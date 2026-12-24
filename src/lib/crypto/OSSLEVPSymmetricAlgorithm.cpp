@@ -36,6 +36,7 @@
 #include "OSSLEVPSymmetricAlgorithm.h"
 #include "OSSLUtil.h"
 #include "salloc.h"
+#include <limits.h>
 #include <openssl/err.h>
 
 // Constructor
@@ -107,16 +108,16 @@ void OSSLEVPSymmetricAlgorithm::clean()
 }
 
 // Encryption functions
-bool OSSLEVPSymmetricAlgorithm::encryptInit(const SymmetricKey* key, const SymMode::Type mode /* = SymMode::CBC */, const ByteString& IV /* = ByteString()*/, bool padding /* = true */, size_t counterBits /* = 0 */, const ByteString& aad /* = ByteString() */, size_t tagBytes /* = 0 */)
+bool OSSLEVPSymmetricAlgorithm::encryptInit(const SymmetricKey* key, const SymMode::Type mode /* = SymMode::CBC */, const ByteString& IV /* = ByteString()*/, bool padding /* = true */, size_t counterBits /* = 0 */, const ByteString& aad /* = ByteString() */, size_t tagBytes /* = 0 */, size_t dataLen /* = 0 */)
 {
 	// Call the superclass initialiser
-	if (!SymmetricAlgorithm::encryptInit(key, mode, IV, padding, counterBits, aad, tagBytes))
+	if (!SymmetricAlgorithm::encryptInit(key, mode, IV, padding, counterBits, aad, tagBytes, dataLen))
 	{
 		return false;
 	}
 
 	// Check the IV
-	if (mode != SymMode::GCM && mode != SymMode::ChaCha20Poly1305 && (IV.size() > 0) && (IV.size() != getBlockSize()))
+	if (mode != SymMode::GCM && mode != SymMode::CCM && mode != SymMode::ChaCha20Poly1305 && (IV.size() > 0) && (IV.size() != getBlockSize()))
 	{
 		ERROR_MSG("Invalid IV size (%d bytes, expected %d bytes)", IV.size(), getBlockSize());
 
@@ -166,7 +167,7 @@ bool OSSLEVPSymmetricAlgorithm::encryptInit(const SymmetricKey* key, const SymMo
 	}
 
 	int rv;
-	if (mode == SymMode::GCM || mode == SymMode::ChaCha20Poly1305)
+	if (mode == SymMode::GCM || mode == SymMode::CCM || mode == SymMode::ChaCha20Poly1305)
 	{
 		rv = EVP_EncryptInit_ex(pCurCTX, cipher, NULL, NULL, NULL);
 
@@ -176,10 +177,19 @@ bool OSSLEVPSymmetricAlgorithm::encryptInit(const SymmetricKey* key, const SymMo
 			// default 12-byte IV length and only the start of the IV is used
 			// (OpenSSL 3 limits the GCM IV to 128 bytes).
 			rv = EVP_CIPHER_CTX_ctrl(pCurCTX, EVP_CTRL_AEAD_SET_IVLEN, iv.size(), NULL);
+			// CCM needs the tag length before the key
+			if (rv > 0 && mode == SymMode::CCM)
+				rv = EVP_CIPHER_CTX_ctrl(pCurCTX, EVP_CTRL_AEAD_SET_TAG, tagBytes, NULL);
 			if (rv > 0)
 				rv = EVP_EncryptInit_ex(pCurCTX, NULL, NULL, (unsigned char*) currentKey->getKeyBits().const_byte_str(), iv.byte_str());
 			else
 				rv = 0;
+			// CCM needs the data length before the AAD
+			if (rv && mode == SymMode::CCM)
+			{
+				int outLen = 0;
+				rv = dataLen <= INT_MAX && EVP_EncryptUpdate(pCurCTX, NULL, &outLen, NULL, dataLen);
+			}
 		}
 	}
 	else
@@ -201,7 +211,7 @@ bool OSSLEVPSymmetricAlgorithm::encryptInit(const SymmetricKey* key, const SymMo
 
 	EVP_CIPHER_CTX_set_padding(pCurCTX, padding ? 1 : 0);
 
-	if (mode == SymMode::GCM || mode == SymMode::ChaCha20Poly1305)
+	if (mode == SymMode::GCM || mode == SymMode::CCM || mode == SymMode::ChaCha20Poly1305)
 	{
 		int outLen = 0;
 		if (aad.size() && !EVP_EncryptUpdate(pCurCTX, NULL, &outLen, (unsigned char*) aad.const_byte_str(), aad.size()))
@@ -226,6 +236,14 @@ bool OSSLEVPSymmetricAlgorithm::encryptUpdate(const ByteString& data, ByteString
 	{
 		clean();
 		return false;
+	}
+
+	// CCM takes the whole data in a single update, which is done in final
+	if (currentCipherMode == SymMode::CCM)
+	{
+		currentAEADBuffer += data;
+		encryptedData.resize(0);
+		return true;
 	}
 
 	if (data.size() == 0)
@@ -268,6 +286,7 @@ bool OSSLEVPSymmetricAlgorithm::encryptFinal(ByteString& encryptedData)
 {
 	SymMode::Type mode = currentCipherMode;
 	size_t tagBytes = currentTagBytes;
+	ByteString aeadBuffer = currentAEADBuffer;
 
 	if (!SymmetricAlgorithm::encryptFinal(encryptedData))
 	{
@@ -275,12 +294,33 @@ bool OSSLEVPSymmetricAlgorithm::encryptFinal(ByteString& encryptedData)
 		return false;
 	}
 
+	encryptedData.resize(0);
+	if (mode == SymMode::CCM)
+	{
+		// Prepare the output block
+		encryptedData.resize(aeadBuffer.size() + getBlockSize());
+		int outLen = encryptedData.size();
+
+		// The update is also needed for empty data to get the tag
+		if (!EVP_EncryptUpdate(pCurCTX, &encryptedData[0], &outLen, (unsigned char*) aeadBuffer.const_byte_str(), aeadBuffer.size()))
+		{
+			ERROR_MSG("EVP_EncryptUpdate failed: %s", ERR_error_string(ERR_get_error(), NULL));
+
+			clean();
+
+			return false;
+		}
+
+		encryptedData.resize(outLen);
+	}
+
 	// Prepare the output block
-	encryptedData.resize(getBlockSize());
+	int initialSize = encryptedData.size();
+	encryptedData.resize(initialSize + getBlockSize());
 
-	int outLen = encryptedData.size();
+	int outLen = encryptedData.size() - initialSize;
 
-	if (!EVP_EncryptFinal(pCurCTX, &encryptedData[0], &outLen))
+	if (!EVP_EncryptFinal(pCurCTX, &encryptedData[initialSize], &outLen))
 	{
 		ERROR_MSG("EVP_EncryptFinal failed: %s", ERR_error_string(ERR_get_error(), NULL));
 
@@ -290,9 +330,9 @@ bool OSSLEVPSymmetricAlgorithm::encryptFinal(ByteString& encryptedData)
 	}
 
 	// Resize the output block
-	encryptedData.resize(outLen);
+	encryptedData.resize(initialSize + outLen);
 
-	if (mode == SymMode::GCM || mode == SymMode::ChaCha20Poly1305)
+	if (mode == SymMode::GCM || mode == SymMode::CCM || mode == SymMode::ChaCha20Poly1305)
 	{
 		ByteString tag;
 		tag.resize(tagBytes);
@@ -306,16 +346,16 @@ bool OSSLEVPSymmetricAlgorithm::encryptFinal(ByteString& encryptedData)
 }
 
 // Decryption functions
-bool OSSLEVPSymmetricAlgorithm::decryptInit(const SymmetricKey* key, const SymMode::Type mode /* = SymMode::CBC */, const ByteString& IV /* = ByteString() */, bool padding /* = true */, size_t counterBits /* = 0 */, const ByteString& aad /* = ByteString() */, size_t tagBytes /* = 0 */)
+bool OSSLEVPSymmetricAlgorithm::decryptInit(const SymmetricKey* key, const SymMode::Type mode /* = SymMode::CBC */, const ByteString& IV /* = ByteString() */, bool padding /* = true */, size_t counterBits /* = 0 */, const ByteString& aad /* = ByteString() */, size_t tagBytes /* = 0 */, size_t dataLen /* = 0 */)
 {
 	// Call the superclass initialiser
-	if (!SymmetricAlgorithm::decryptInit(key, mode, IV, padding, counterBits, aad, tagBytes))
+	if (!SymmetricAlgorithm::decryptInit(key, mode, IV, padding, counterBits, aad, tagBytes, dataLen))
 	{
 		return false;
 	}
 
 	// Check the IV
-	if (mode != SymMode::GCM && mode != SymMode::ChaCha20Poly1305 && (IV.size() > 0) && (IV.size() != getBlockSize()))
+	if (mode != SymMode::GCM && mode != SymMode::CCM && mode != SymMode::ChaCha20Poly1305 && (IV.size() > 0) && (IV.size() != getBlockSize()))
 	{
 		ERROR_MSG("Invalid IV size (%d bytes, expected %d bytes)", IV.size(), getBlockSize());
 
@@ -365,7 +405,7 @@ bool OSSLEVPSymmetricAlgorithm::decryptInit(const SymmetricKey* key, const SymMo
 	}
 
 	int rv;
-	if (mode == SymMode::GCM || mode == SymMode::ChaCha20Poly1305)
+	if (mode == SymMode::GCM || mode == SymMode::CCM || mode == SymMode::ChaCha20Poly1305)
 	{
 		rv = EVP_DecryptInit_ex(pCurCTX, cipher, NULL, NULL, NULL);
 
@@ -375,10 +415,19 @@ bool OSSLEVPSymmetricAlgorithm::decryptInit(const SymmetricKey* key, const SymMo
 			// default 12-byte IV length and only the start of the IV is used
 			// (OpenSSL 3 limits the GCM IV to 128 bytes).
 			rv = EVP_CIPHER_CTX_ctrl(pCurCTX, EVP_CTRL_AEAD_SET_IVLEN, iv.size(), NULL);
+			// CCM needs the tag length before the key
+			if (rv > 0 && mode == SymMode::CCM)
+				rv = EVP_CIPHER_CTX_ctrl(pCurCTX, EVP_CTRL_AEAD_SET_TAG, tagBytes, NULL);
 			if (rv > 0)
 				rv = EVP_DecryptInit_ex(pCurCTX, NULL, NULL, (unsigned char*) currentKey->getKeyBits().const_byte_str(), iv.byte_str());
 			else
 				rv = 0;
+			// CCM needs the data length before the AAD
+			if (rv && mode == SymMode::CCM)
+			{
+				int outLen = 0;
+				rv = dataLen <= INT_MAX && EVP_DecryptUpdate(pCurCTX, NULL, &outLen, NULL, dataLen);
+			}
 		}
 	}
 	else
@@ -400,7 +449,7 @@ bool OSSLEVPSymmetricAlgorithm::decryptInit(const SymmetricKey* key, const SymMo
 
 	EVP_CIPHER_CTX_set_padding(pCurCTX, padding ? 1 : 0);
 
-	if (mode == SymMode::GCM || mode == SymMode::ChaCha20Poly1305)
+	if (mode == SymMode::GCM || mode == SymMode::CCM || mode == SymMode::ChaCha20Poly1305)
 	{
 		int outLen = 0;
 		if (aad.size() && !EVP_DecryptUpdate(pCurCTX, NULL, &outLen, (unsigned char*) aad.const_byte_str(), aad.size()))
@@ -428,7 +477,7 @@ bool OSSLEVPSymmetricAlgorithm::decryptUpdate(const ByteString& encryptedData, B
 	}
 
 	// AEAD ciphers should not return decrypted data until final is called
-	if (currentCipherMode == SymMode::GCM || currentCipherMode == SymMode::ChaCha20Poly1305)
+	if (currentCipherMode == SymMode::GCM || currentCipherMode == SymMode::CCM || currentCipherMode == SymMode::ChaCha20Poly1305)
 	{
 		data.resize(0);
 		return true;
@@ -481,7 +530,7 @@ bool OSSLEVPSymmetricAlgorithm::decryptFinal(ByteString& data)
 	}
 
 	data.resize(0);
-	if (mode == SymMode::GCM || mode == SymMode::ChaCha20Poly1305)
+	if (mode == SymMode::GCM || mode == SymMode::CCM || mode == SymMode::ChaCha20Poly1305)
 	{
 		// Check buffer size
 		if (aeadBuffer.size() < tagBytes)

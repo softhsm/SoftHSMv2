@@ -250,6 +250,9 @@ std::string BotanAES::getCipher() const
 			break;
 		case SymMode::GCM:
 			return algo + "/GCM(" + std::to_string(currentTagBytes) + ")";
+		case SymMode::CCM:
+			// BotanSymmetricAlgorithm adds the tag and length field sizes
+			return algo + "/CCM";
 		default:
 			ERROR_MSG("Invalid AES cipher mode %i", currentCipherMode);
 

@@ -43,6 +43,7 @@
 #include <botan/version.h>
 #include <botan/filters.h>
 #include <botan/aead.h>
+#include <botan/exceptn.h>
 
 #include "Botan_ecb.h"
 
@@ -92,16 +93,16 @@ BotanSymmetricAlgorithm::~BotanSymmetricAlgorithm()
 }
 
 // Encryption functions
-bool BotanSymmetricAlgorithm::encryptInit(const SymmetricKey* key, const SymMode::Type mode /* = SymMode:CBC */, const ByteString& IV /* = ByteString()*/, bool padding /* = true */, size_t counterBits /* = 0 */, const ByteString& aad /* = ByteString() */, size_t tagBytes /* = 0 */)
+bool BotanSymmetricAlgorithm::encryptInit(const SymmetricKey* key, const SymMode::Type mode /* = SymMode:CBC */, const ByteString& IV /* = ByteString()*/, bool padding /* = true */, size_t counterBits /* = 0 */, const ByteString& aad /* = ByteString() */, size_t tagBytes /* = 0 */, size_t dataLen /* = 0 */)
 {
 	// Call the superclass initialiser
-	if (!SymmetricAlgorithm::encryptInit(key, mode, IV, padding, counterBits, aad, tagBytes))
+	if (!SymmetricAlgorithm::encryptInit(key, mode, IV, padding, counterBits, aad, tagBytes, dataLen))
 	{
 		return false;
 	}
 
 	// Check the IV
-	if (mode != SymMode::GCM && mode != SymMode::ChaCha20Poly1305 && (IV.size() > 0) && (IV.size() != getBlockSize()))
+	if (mode != SymMode::GCM && mode != SymMode::CCM && mode != SymMode::ChaCha20Poly1305 && (IV.size() > 0) && (IV.size() != getBlockSize()))
 	{
 		ERROR_MSG("Invalid IV size (%d bytes, expected %d bytes)", IV.size(), getBlockSize());
 
@@ -155,6 +156,12 @@ bool BotanSymmetricAlgorithm::encryptInit(const SymmetricKey* key, const SymMode
 	// Determine the cipher
 	std::string cipherName = getCipher();
 
+	// The CCM length field has 15 - nonce length bytes
+	if (mode == SymMode::CCM && cipherName != "" && IV.size() < 15)
+	{
+		cipherName += "(" + std::to_string(tagBytes) + "," + std::to_string(15 - IV.size()) + ")";
+	}
+
 	if (cipherName == "")
 	{
 		ERROR_MSG("Invalid encryption cipher");
@@ -188,16 +195,18 @@ bool BotanSymmetricAlgorithm::encryptInit(const SymmetricKey* key, const SymMode
 			cipher->set_key(botanKey);
 			cryption = new Botan::Pipe(cipher);
 		}
-		else if (mode == SymMode::GCM || mode == SymMode::ChaCha20Poly1305)
+		else if (mode == SymMode::GCM || mode == SymMode::CCM || mode == SymMode::ChaCha20Poly1305)
 		{
-			Botan::AEAD_Mode* aead = Botan::get_aead(cipherName, Botan::ENCRYPTION);
+			// Own the objects until the pipe takes them
+			std::unique_ptr<Botan::AEAD_Mode> aead(Botan::get_aead(cipherName, Botan::ENCRYPTION));
+			if (!aead) throw Botan::Algorithm_Not_Found(cipherName);
 			aead->set_key(botanKey);
 			aead->set_associated_data(aad.const_byte_str(), aad.size());
 
 			Botan::InitializationVector botanIV = Botan::InitializationVector(IV.const_byte_str(), IV.size());
-			Botan::Keyed_Filter* filter = new Botan::Cipher_Mode_Filter(aead);
+			std::unique_ptr<Botan::Keyed_Filter> filter(new Botan::Cipher_Mode_Filter(aead.release()));
 			filter->set_iv(botanIV);
-			cryption = new Botan::Pipe(filter);
+			cryption = new Botan::Pipe(filter.release());
 		}
 		else
 		{
@@ -327,16 +336,16 @@ bool BotanSymmetricAlgorithm::encryptFinal(ByteString& encryptedData)
 }
 
 // Decryption functions
-bool BotanSymmetricAlgorithm::decryptInit(const SymmetricKey* key, const SymMode::Type mode /* = SymMode::CBC */, const ByteString& IV /* = ByteString() */, bool padding /* = true */, size_t counterBits /* = 0 */, const ByteString& aad /* = ByteString() */, size_t tagBytes /* = 0 */)
+bool BotanSymmetricAlgorithm::decryptInit(const SymmetricKey* key, const SymMode::Type mode /* = SymMode::CBC */, const ByteString& IV /* = ByteString() */, bool padding /* = true */, size_t counterBits /* = 0 */, const ByteString& aad /* = ByteString() */, size_t tagBytes /* = 0 */, size_t dataLen /* = 0 */)
 {
 	// Call the superclass initialiser
-	if (!SymmetricAlgorithm::decryptInit(key, mode, IV, padding, counterBits, aad, tagBytes))
+	if (!SymmetricAlgorithm::decryptInit(key, mode, IV, padding, counterBits, aad, tagBytes, dataLen))
 	{
 		return false;
 	}
 
 	// Check the IV
-	if (mode != SymMode::GCM && mode != SymMode::ChaCha20Poly1305 && (IV.size() > 0) && (IV.size() != getBlockSize()))
+	if (mode != SymMode::GCM && mode != SymMode::CCM && mode != SymMode::ChaCha20Poly1305 && (IV.size() > 0) && (IV.size() != getBlockSize()))
 	{
 		ERROR_MSG("Invalid IV size (%d bytes, expected %d bytes)", IV.size(), getBlockSize());
 
@@ -390,6 +399,12 @@ bool BotanSymmetricAlgorithm::decryptInit(const SymmetricKey* key, const SymMode
 	// Determine the cipher class
 	std::string cipherName = getCipher();
 
+	// The CCM length field has 15 - nonce length bytes
+	if (mode == SymMode::CCM && cipherName != "" && IV.size() < 15)
+	{
+		cipherName += "(" + std::to_string(tagBytes) + "," + std::to_string(15 - IV.size()) + ")";
+	}
+
 	if (cipherName == "")
 	{
 		ERROR_MSG("Invalid decryption cipher");
@@ -423,16 +438,18 @@ bool BotanSymmetricAlgorithm::decryptInit(const SymmetricKey* key, const SymMode
 			cipher->set_key(botanKey);
 			cryption = new Botan::Pipe(cipher);
 		}
-		else if (mode == SymMode::GCM || mode == SymMode::ChaCha20Poly1305)
+		else if (mode == SymMode::GCM || mode == SymMode::CCM || mode == SymMode::ChaCha20Poly1305)
 		{
-			Botan::AEAD_Mode* aead = Botan::get_aead(cipherName, Botan::DECRYPTION);
+			// Own the objects until the pipe takes them
+			std::unique_ptr<Botan::AEAD_Mode> aead(Botan::get_aead(cipherName, Botan::DECRYPTION));
+			if (!aead) throw Botan::Algorithm_Not_Found(cipherName);
 			aead->set_key(botanKey);
 			aead->set_associated_data(aad.const_byte_str(), aad.size());
 
 			Botan::InitializationVector botanIV = Botan::InitializationVector(IV.const_byte_str(), IV.size());
-			Botan::Keyed_Filter* filter = new Botan::Cipher_Mode_Filter(aead);
+			std::unique_ptr<Botan::Keyed_Filter> filter(new Botan::Cipher_Mode_Filter(aead.release()));
 			filter->set_iv(botanIV);
-			cryption = new Botan::Pipe(filter);
+			cryption = new Botan::Pipe(filter.release());
 		}
 		else
 		{
@@ -468,7 +485,7 @@ bool BotanSymmetricAlgorithm::decryptUpdate(const ByteString& encryptedData, Byt
 	}
 
 	// AEAD ciphers should not return decrypted data until final is called
-	if (currentCipherMode == SymMode::GCM || currentCipherMode == SymMode::ChaCha20Poly1305)
+	if (currentCipherMode == SymMode::GCM || currentCipherMode == SymMode::CCM || currentCipherMode == SymMode::ChaCha20Poly1305)
 	{
 		data.resize(0);
 		return true;
@@ -541,7 +558,7 @@ bool BotanSymmetricAlgorithm::decryptFinal(ByteString& data)
 		return false;
 	}
 
-	if (mode == SymMode::GCM || mode == SymMode::ChaCha20Poly1305)
+	if (mode == SymMode::GCM || mode == SymMode::CCM || mode == SymMode::ChaCha20Poly1305)
 	{
 		// Write data
 		try

@@ -2431,6 +2431,374 @@ void SymmetricAlgorithmTests::testChaCha20Poly1305KnownAnswer()
 	}
 }
 
+void SymmetricAlgorithmTests::testAesCcmEncryptDecrypt()
+{
+	CK_RV rv;
+	CK_SESSION_HANDLE hSessionRO;
+
+	CK_BYTE ccmNonce[] = {
+		0xCA, 0xFE, 0xBA, 0xBE, 0xFA, 0xCE, 0xDB,
+		0xAD, 0xDE, 0xCA, 0xF8, 0x88, 0x01
+	};
+	CK_BYTE ccmAAD[] = {
+		0xFE, 0xED, 0xFA, 0xCE, 0xDE, 0xAD, 0xBE, 0xEF,
+		0xFE, 0xED, 0xFA, 0xCE, 0xDE, 0xAD, 0xBE, 0xEF,
+		0xAB, 0xAD, 0xDA, 0xD2
+	};
+
+	// Just make sure that we finalize any previous tests
+	CRYPTOKI_F_PTR( C_Finalize(NULL_PTR) );
+
+	// Initialize the library and start the test.
+	rv = CRYPTOKI_F_PTR( C_Initialize(NULL_PTR) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	// Open read-only session
+	rv = CRYPTOKI_F_PTR( C_OpenSession(m_initializedTokenSlotID, CKF_SERIAL_SESSION, NULL_PTR, NULL_PTR, &hSessionRO) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	// Login USER into the session so we can create a private object
+	rv = CRYPTOKI_F_PTR( C_Login(hSessionRO,CKU_USER,m_userPin1,m_userPin1Length) );
+	CPPUNIT_ASSERT(rv==CKR_OK);
+
+	CK_OBJECT_HANDLE hKey = CK_INVALID_HANDLE;
+
+	rv = generateAesKey(hSessionRO,IN_SESSION,IS_PUBLIC,hKey);
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	const int blockSize(0x10);
+
+	// A longer nonce leaves fewer bytes for the data length: a 13-byte nonce
+	// allows 0xFFFF bytes of data
+	CK_ULONG nonceLens[] = { 7, 12, 13 };
+	CK_ULONG macLens[] = { 16, 8, 4 };
+	CK_ULONG dataLens[] = { blockSize*NR_OF_BLOCKS_IN_TEST+1, blockSize*NR_OF_BLOCKS_IN_TEST, 0xFFFF };
+	for (size_t i = 0; i < sizeof(nonceLens)/sizeof(nonceLens[0]); i++)
+	{
+		CK_CCM_PARAMS ccmParamsWithAAD =
+		{
+			dataLens[i],
+			&ccmNonce[0],
+			nonceLens[i],
+			&ccmAAD[0],
+			sizeof(ccmAAD),
+			macLens[i]
+		};
+		CK_CCM_PARAMS ccmParamsWithoutAAD =
+		{
+			dataLens[i],
+			&ccmNonce[0],
+			nonceLens[i],
+			NULL_PTR,
+			0,
+			macLens[i]
+		};
+
+		encryptDecrypt({CKM_AES_CCM,&ccmParamsWithAAD,sizeof(ccmParamsWithAAD)},blockSize,hSessionRO,hKey,dataLens[i]);
+		encryptDecrypt({CKM_AES_CCM,&ccmParamsWithoutAAD,sizeof(ccmParamsWithoutAAD)},blockSize,hSessionRO,hKey,dataLens[i]);
+	}
+}
+
+void SymmetricAlgorithmTests::testAesCcmKnownAnswer()
+{
+	// Test vectors from NIST SP 800-38C: key, nonce, plaintext, AAD, MAC length, ciphertext || MAC
+	static const char* testVectors[3][6] =
+	{
+		{
+			"404142434445464748494A4B4C4D4E4F",
+			"10111213141516",
+			"20212223",
+			"0001020304050607",
+			"04",
+			"7162015B4DAC255D"
+		},
+		{
+			"404142434445464748494A4B4C4D4E4F",
+			"1011121314151617",
+			"202122232425262728292A2B2C2D2E2F",
+			"000102030405060708090A0B0C0D0E0F",
+			"06",
+			"D2A1F0E051EA5F62081A7792073D593D1FC64FBFACCD"
+		},
+		{
+			"404142434445464748494A4B4C4D4E4F",
+			"101112131415161718191A1B",
+			"202122232425262728292A2B2C2D2E2F3031323334353637",
+			"000102030405060708090A0B0C0D0E0F10111213",
+			"08",
+			"E3B201A9F5B71A7A9B1CEAECCD97E70B6176AAD9A4428AA5484392FBC1B09951"
+		}
+	};
+
+	CK_RV rv;
+	CK_SESSION_HANDLE hSessionRO;
+
+	// Just make sure that we finalize any previous tests
+	CRYPTOKI_F_PTR( C_Finalize(NULL_PTR) );
+
+	// Initialize the library and start the test.
+	rv = CRYPTOKI_F_PTR( C_Initialize(NULL_PTR) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	// Open read-only session
+	rv = CRYPTOKI_F_PTR( C_OpenSession(m_initializedTokenSlotID, CKF_SERIAL_SESSION, NULL_PTR, NULL_PTR, &hSessionRO) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	// Login USER into the session so we can create a private object
+	rv = CRYPTOKI_F_PTR( C_Login(hSessionRO,CKU_USER,m_userPin1,m_userPin1Length) );
+	CPPUNIT_ASSERT(rv==CKR_OK);
+
+	for (int i = 0; i < 3; i++)
+	{
+		Bytes vKey = hexToBytes(testVectors[i][0]);
+		Bytes vNonce = hexToBytes(testVectors[i][1]);
+		Bytes vPlainText = hexToBytes(testVectors[i][2]);
+		Bytes vAAD = hexToBytes(testVectors[i][3]);
+		CK_ULONG ulMACLen = hexToBytes(testVectors[i][4])[0];
+		Bytes vCipherText = hexToBytes(testVectors[i][5]);
+
+		// Import the known key
+		CK_BBOOL bTrue = CK_TRUE;
+		CK_BBOOL bFalse = CK_FALSE;
+		CK_OBJECT_CLASS secretClass = CKO_SECRET_KEY;
+		CK_KEY_TYPE keyType = CKK_AES;
+		CK_ATTRIBUTE keyAttribs[] = {
+			{ CKA_TOKEN, &bFalse, sizeof(bFalse) },
+			{ CKA_PRIVATE, &bTrue, sizeof(bTrue) },
+			{ CKA_CLASS, &secretClass, sizeof(secretClass) },
+			{ CKA_KEY_TYPE, &keyType, sizeof(keyType) },
+			{ CKA_ENCRYPT, &bTrue, sizeof(bTrue) },
+			{ CKA_DECRYPT, &bTrue, sizeof(bTrue) },
+			{ CKA_VALUE, vKey.data(), vKey.size() }
+		};
+		CK_OBJECT_HANDLE hKey = CK_INVALID_HANDLE;
+		rv = CRYPTOKI_F_PTR( C_CreateObject(hSessionRO, keyAttribs, sizeof(keyAttribs)/sizeof(CK_ATTRIBUTE), &hKey) );
+		CPPUNIT_ASSERT(rv == CKR_OK);
+
+		CK_CCM_PARAMS params =
+		{
+			vPlainText.size(),
+			vNonce.data(),
+			vNonce.size(),
+			vAAD.data(),
+			vAAD.size(),
+			ulMACLen
+		};
+		CK_MECHANISM mechanism = { CKM_AES_CCM, &params, sizeof(params) };
+		CK_ULONG ulLen;
+
+		// Single-part encryption must produce the NIST ciphertext and MAC
+		rv = CRYPTOKI_F_PTR( C_EncryptInit(hSessionRO, &mechanism, hKey) );
+		CPPUNIT_ASSERT(rv == CKR_OK);
+		rv = CRYPTOKI_F_PTR( C_Encrypt(hSessionRO, vPlainText.data(), vPlainText.size(), NULL_PTR, &ulLen) );
+		CPPUNIT_ASSERT(rv == CKR_OK);
+		CPPUNIT_ASSERT(ulLen == vCipherText.size());
+		Bytes vEncrypted(ulLen);
+		rv = CRYPTOKI_F_PTR( C_Encrypt(hSessionRO, vPlainText.data(), vPlainText.size(), vEncrypted.data(), &ulLen) );
+		CPPUNIT_ASSERT(rv == CKR_OK);
+		vEncrypted.resize(ulLen);
+		CPPUNIT_ASSERT(vEncrypted == vCipherText);
+
+		// Single-part decryption must recover the NIST plaintext in a buffer
+		// that has no space for the MAC
+		rv = CRYPTOKI_F_PTR( C_DecryptInit(hSessionRO, &mechanism, hKey) );
+		CPPUNIT_ASSERT(rv == CKR_OK);
+		rv = CRYPTOKI_F_PTR( C_Decrypt(hSessionRO, vCipherText.data(), vCipherText.size(), NULL_PTR, &ulLen) );
+		CPPUNIT_ASSERT(rv == CKR_OK);
+		CPPUNIT_ASSERT(ulLen == vPlainText.size());
+		Bytes vDecrypted(ulLen);
+		ulLen = vPlainText.size() - 1;
+		rv = CRYPTOKI_F_PTR( C_Decrypt(hSessionRO, vCipherText.data(), vCipherText.size(), vDecrypted.data(), &ulLen) );
+		CPPUNIT_ASSERT(rv == CKR_BUFFER_TOO_SMALL);
+		CPPUNIT_ASSERT(ulLen == vPlainText.size());
+		rv = CRYPTOKI_F_PTR( C_Decrypt(hSessionRO, vCipherText.data(), vCipherText.size(), vDecrypted.data(), &ulLen) );
+		CPPUNIT_ASSERT(rv == CKR_OK);
+		vDecrypted.resize(ulLen);
+		CPPUNIT_ASSERT(vDecrypted == vPlainText);
+
+		// Multi-part encryption returns everything from C_EncryptFinal, so
+		// C_EncryptUpdate needs no output space
+		const CK_ULONG chunk = 7;
+		rv = CRYPTOKI_F_PTR( C_EncryptInit(hSessionRO, &mechanism, hKey) );
+		CPPUNIT_ASSERT(rv == CKR_OK);
+		vEncrypted.assign(vCipherText.size(), 0);
+		for (CK_ULONG pos = 0; pos < vPlainText.size(); pos += chunk)
+		{
+			CK_ULONG len = std::min<CK_ULONG>(chunk, vPlainText.size() - pos);
+			ulLen = 0;
+			rv = CRYPTOKI_F_PTR( C_EncryptUpdate(hSessionRO, &vPlainText[pos], len, vEncrypted.data(), &ulLen) );
+			CPPUNIT_ASSERT(rv == CKR_OK);
+			CPPUNIT_ASSERT(ulLen == 0);
+		}
+		ulLen = vEncrypted.size();
+		rv = CRYPTOKI_F_PTR( C_EncryptFinal(hSessionRO, vEncrypted.data(), &ulLen) );
+		CPPUNIT_ASSERT(rv == CKR_OK);
+		vEncrypted.resize(ulLen);
+		CPPUNIT_ASSERT(vEncrypted == vCipherText);
+
+		// Multi-part decryption returns everything from C_DecryptFinal, so
+		// C_DecryptUpdate needs no output space
+		rv = CRYPTOKI_F_PTR( C_DecryptInit(hSessionRO, &mechanism, hKey) );
+		CPPUNIT_ASSERT(rv == CKR_OK);
+		vDecrypted.assign(vPlainText.size(), 0);
+		for (CK_ULONG pos = 0; pos < vCipherText.size(); pos += chunk)
+		{
+			CK_ULONG len = std::min<CK_ULONG>(chunk, vCipherText.size() - pos);
+			ulLen = 0;
+			rv = CRYPTOKI_F_PTR( C_DecryptUpdate(hSessionRO, &vCipherText[pos], len, vDecrypted.data(), &ulLen) );
+			CPPUNIT_ASSERT(rv == CKR_OK);
+			CPPUNIT_ASSERT(ulLen == 0);
+		}
+		rv = CRYPTOKI_F_PTR( C_DecryptFinal(hSessionRO, NULL_PTR, &ulLen) );
+		CPPUNIT_ASSERT(rv == CKR_OK);
+		CPPUNIT_ASSERT(ulLen == vPlainText.size());
+		rv = CRYPTOKI_F_PTR( C_DecryptFinal(hSessionRO, vDecrypted.data(), &ulLen) );
+		CPPUNIT_ASSERT(rv == CKR_OK);
+		vDecrypted.resize(ulLen);
+		CPPUNIT_ASSERT(vDecrypted == vPlainText);
+
+		// A tampered MAC must be rejected
+		Bytes vTampered(vCipherText);
+		vTampered.back() ^= 0x01;
+		rv = CRYPTOKI_F_PTR( C_DecryptInit(hSessionRO, &mechanism, hKey) );
+		CPPUNIT_ASSERT(rv == CKR_OK);
+		vDecrypted.assign(vTampered.size(), 0);
+		ulLen = vDecrypted.size();
+		rv = CRYPTOKI_F_PTR( C_Decrypt(hSessionRO, vTampered.data(), vTampered.size(), vDecrypted.data(), &ulLen) );
+		CPPUNIT_ASSERT(rv == CKR_ENCRYPTED_DATA_INVALID);
+
+		// The data must have the length given in ulDataLen
+		params.ulDataLen = vPlainText.size() + 1;
+		vEncrypted.assign(vCipherText.size() + 1, 0);
+		rv = CRYPTOKI_F_PTR( C_EncryptInit(hSessionRO, &mechanism, hKey) );
+		CPPUNIT_ASSERT(rv == CKR_OK);
+		ulLen = vEncrypted.size();
+		rv = CRYPTOKI_F_PTR( C_Encrypt(hSessionRO, vPlainText.data(), vPlainText.size(), vEncrypted.data(), &ulLen) );
+		CPPUNIT_ASSERT(rv == CKR_DATA_LEN_RANGE);
+
+		rv = CRYPTOKI_F_PTR( C_EncryptInit(hSessionRO, &mechanism, hKey) );
+		CPPUNIT_ASSERT(rv == CKR_OK);
+		ulLen = vEncrypted.size();
+		rv = CRYPTOKI_F_PTR( C_EncryptUpdate(hSessionRO, vPlainText.data(), vPlainText.size(), vEncrypted.data(), &ulLen) );
+		CPPUNIT_ASSERT(rv == CKR_OK);
+		ulLen = vEncrypted.size();
+		rv = CRYPTOKI_F_PTR( C_EncryptFinal(hSessionRO, vEncrypted.data(), &ulLen) );
+		CPPUNIT_ASSERT(rv == CKR_DATA_LEN_RANGE);
+
+		rv = CRYPTOKI_F_PTR( C_DecryptInit(hSessionRO, &mechanism, hKey) );
+		CPPUNIT_ASSERT(rv == CKR_OK);
+		ulLen = vDecrypted.size();
+		rv = CRYPTOKI_F_PTR( C_Decrypt(hSessionRO, vCipherText.data(), vCipherText.size(), vDecrypted.data(), &ulLen) );
+		CPPUNIT_ASSERT(rv == CKR_ENCRYPTED_DATA_LEN_RANGE);
+
+		rv = CRYPTOKI_F_PTR( C_DecryptInit(hSessionRO, &mechanism, hKey) );
+		CPPUNIT_ASSERT(rv == CKR_OK);
+		ulLen = vDecrypted.size();
+		rv = CRYPTOKI_F_PTR( C_DecryptUpdate(hSessionRO, vCipherText.data(), vCipherText.size(), vDecrypted.data(), &ulLen) );
+		CPPUNIT_ASSERT(rv == CKR_OK);
+		ulLen = vDecrypted.size();
+		rv = CRYPTOKI_F_PTR( C_DecryptFinal(hSessionRO, vDecrypted.data(), &ulLen) );
+		CPPUNIT_ASSERT(rv == CKR_ENCRYPTED_DATA_LEN_RANGE);
+
+		rv = CRYPTOKI_F_PTR( C_DestroyObject(hSessionRO, hKey) );
+		CPPUNIT_ASSERT(rv == CKR_OK);
+	}
+}
+
+void SymmetricAlgorithmTests::testAesCcmParamValidation()
+{
+	CK_RV rv;
+	CK_SESSION_HANDLE hSessionRO;
+
+	// Just make sure that we finalize any previous tests
+	CRYPTOKI_F_PTR( C_Finalize(NULL_PTR) );
+
+	// Initialize the library and start the test.
+	rv = CRYPTOKI_F_PTR( C_Initialize(NULL_PTR) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	// Open read-only session
+	rv = CRYPTOKI_F_PTR( C_OpenSession(m_initializedTokenSlotID, CKF_SERIAL_SESSION, NULL_PTR, NULL_PTR, &hSessionRO) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	// Login USER into the session so we can create a private object
+	rv = CRYPTOKI_F_PTR( C_Login(hSessionRO,CKU_USER,m_userPin1,m_userPin1Length) );
+	CPPUNIT_ASSERT(rv==CKR_OK);
+
+	CK_OBJECT_HANDLE hKey = CK_INVALID_HANDLE;
+
+	rv = generateAesKey(hSessionRO,IN_SESSION,IS_PUBLIC,hKey);
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	CK_MECHANISM_INFO info;
+	rv = CRYPTOKI_F_PTR( C_GetMechanismInfo(m_initializedTokenSlotID, CKM_AES_CCM, &info) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	CPPUNIT_ASSERT(info.flags == (CKF_ENCRYPT | CKF_DECRYPT));
+
+	CK_BYTE nonce[16] = { 0 };
+	CK_BYTE aad[8] = { 0 };
+
+	// The parameters are required
+	CK_CCM_PARAMS goodParams = { 16, &nonce[0], 13, &aad[0], sizeof(aad), 16 };
+	CK_MECHANISM noParamsMech = { CKM_AES_CCM, NULL_PTR, 0 };
+	CK_MECHANISM shortParamsMech = { CKM_AES_CCM, &goodParams, sizeof(goodParams) - 1 };
+	CK_MECHANISM_PTR badMechs[] = { &noParamsMech, &shortParamsMech };
+	for (size_t i = 0; i < sizeof(badMechs)/sizeof(badMechs[0]); i++)
+	{
+		rv = CRYPTOKI_F_PTR( C_EncryptInit(hSessionRO, badMechs[i], hKey) );
+		CPPUNIT_ASSERT(rv == CKR_ARGUMENTS_BAD);
+		rv = CRYPTOKI_F_PTR( C_DecryptInit(hSessionRO, badMechs[i], hKey) );
+		CPPUNIT_ASSERT(rv == CKR_ARGUMENTS_BAD);
+	}
+
+	// ulDataLen, pNonce, ulNonceLen, pAAD, ulAADLen, ulMACLen
+	CK_CCM_PARAMS badParams[] =
+	{
+		// The nonce has 7 to 13 bytes
+		{ 16, &nonce[0], 0, &aad[0], sizeof(aad), 16 },
+		{ 16, &nonce[0], 6, &aad[0], sizeof(aad), 16 },
+		{ 16, &nonce[0], 14, &aad[0], sizeof(aad), 16 },
+		{ 16, NULL_PTR, 13, &aad[0], sizeof(aad), 16 },
+		// The AAD is required when its length is not zero
+		{ 16, &nonce[0], 13, NULL_PTR, sizeof(aad), 16 },
+		// The MAC has 4, 6, 8, 10, 12, 14 or 16 bytes
+		{ 16, &nonce[0], 13, &aad[0], sizeof(aad), 0 },
+		{ 16, &nonce[0], 13, &aad[0], sizeof(aad), 2 },
+		{ 16, &nonce[0], 13, &aad[0], sizeof(aad), 7 },
+		{ 16, &nonce[0], 13, &aad[0], sizeof(aad), 18 },
+		// The data length must fit in the 15 - ulNonceLen bytes of the length field
+		{ 0x10000, &nonce[0], 13, &aad[0], sizeof(aad), 16 },
+		{ 0x1000000, &nonce[0], 12, &aad[0], sizeof(aad), 16 }
+	};
+	for (size_t i = 0; i < sizeof(badParams)/sizeof(badParams[0]); i++)
+	{
+		CK_MECHANISM badMech = { CKM_AES_CCM, &badParams[i], sizeof(badParams[i]) };
+		rv = CRYPTOKI_F_PTR( C_EncryptInit(hSessionRO, &badMech, hKey) );
+		CPPUNIT_ASSERT(rv == CKR_MECHANISM_PARAM_INVALID);
+		rv = CRYPTOKI_F_PTR( C_DecryptInit(hSessionRO, &badMech, hKey) );
+		CPPUNIT_ASSERT(rv == CKR_MECHANISM_PARAM_INVALID);
+	}
+
+	// Empty data without AAD is valid
+	CK_CCM_PARAMS emptyParams = { 0, &nonce[0], 13, NULL_PTR, 0, 16 };
+	CK_MECHANISM emptyMech = { CKM_AES_CCM, &emptyParams, sizeof(emptyParams) };
+	CK_BYTE mac[16];
+	CK_BYTE dummy;
+	CK_ULONG ulLen = sizeof(mac);
+	rv = CRYPTOKI_F_PTR( C_EncryptInit(hSessionRO, &emptyMech, hKey) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	rv = CRYPTOKI_F_PTR( C_Encrypt(hSessionRO, &dummy, 0, mac, &ulLen) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	CPPUNIT_ASSERT(ulLen == sizeof(mac));
+	rv = CRYPTOKI_F_PTR( C_DecryptInit(hSessionRO, &emptyMech, hKey) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	CK_BYTE out[16];
+	ulLen = sizeof(out);
+	rv = CRYPTOKI_F_PTR( C_Decrypt(hSessionRO, mac, sizeof(mac), out, &ulLen) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	CPPUNIT_ASSERT(ulLen == 0);
+}
+
 void SymmetricAlgorithmTests::testAesWrapUnwrap()
 {
 	CK_RV rv;
