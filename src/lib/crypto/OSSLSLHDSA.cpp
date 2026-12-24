@@ -28,6 +28,47 @@
 #include <openssl/evperr.h>
 #include <string.h>
 
+// With the OpenSSL "message-encoding" parameter set to 0, OpenSSL signs the message as
+// given instead of applying the pure SLH-DSA encoding, which is documented as a way to
+// implement HashSLH-DSA, with the caller building the encoded message.
+static const int MESSAGE_ENCODING_RAW = 0;
+
+static const unsigned char SLH_DSA_PRE_HASH_DOMAIN_SEPARATOR = 0x01;
+
+// Build the HashSLH-DSA message encoding:
+//     M' = 01 || ctx.len || ctx || ph.oid || digest
+// where 01 is the pre-hash domain separator, ctx is the (default empty) context string,
+// ph.oid is the DER-encoded OID of the pre-hash function, and digest is the pre-hashed
+// message.
+static bool encodeHashSlhDsaMessage(const SLHDSAMechanismParam *param, const ByteString &digest, ByteString &encoded)
+{
+	const ByteString& context = param->additionalContext;
+	if (context.size() > 255)
+	{
+		ERROR_MSG("Invalid parameters, context length > 255");
+		return false;
+	}
+	if (param->hashDigestLen == 0)
+	{
+		ERROR_MSG("Invalid parameters, the pre-hash digest length is 0");
+		return false;
+	}
+	if (digest.size() != param->hashDigestLen)
+	{
+		ERROR_MSG("Invalid parameters, digest length %zu does not match the pre-hash function (%zu)", digest.size(), param->hashDigestLen);
+		return false;
+	}
+
+	encoded.resize(0);
+	encoded += SLH_DSA_PRE_HASH_DOMAIN_SEPARATOR;
+	encoded += (unsigned char) context.size();
+	encoded += context;
+	encoded += param->hashOid;
+	encoded += digest;
+
+	return true;
+}
+
 
 // Signing functions
 /** Sign a complete message with the requested context and hedge policy; reject incompatible keys or parameters. */
@@ -76,16 +117,31 @@ bool OSSLSLHDSA::sign(PrivateKey *privateKey, const ByteString &dataToSign,
 	// Perform the signature operation
 	size_t len = 0;
 
-	OSSL_PARAM params[4], *p = params;
+	OSSL_PARAM params[5], *p = params;
 
 	int local_deterministic = 1;
 	int local_random = 0;
+	int local_encode_raw = MESSAGE_ENCODING_RAW;
 	const SLHDSAMechanismParam* slhdsaSignatureParam = dynamic_cast<const SLHDSAMechanismParam*>(mechanismParam);
 	ByteString context;
+	ByteString encodedMessage;
+	// Default (Pure SLH-DSA operation) just passes the message directly.
+	const ByteString* input = &dataToSign;
 	if (slhdsaSignatureParam != NULL)
 	{
-		Hedge::Type type = slhdsaSignatureParam->hedgeType;
-		if (slhdsaSignatureParam->additionalContext.size() > 0)
+		// If using Pure SLH-DSA, OpenSSL handles the message encoding, so we pass it the
+		// context string. If using HashSLH-DSA, the message encoding is instead built here
+		// to prepend the pre-hash OID along with the domain separator and context string.
+		if (slhdsaSignatureParam->hashOid.size() > 0)
+		{
+			if (!encodeHashSlhDsaMessage(slhdsaSignatureParam, dataToSign, encodedMessage))
+			{
+				return false;
+			}
+			input = &encodedMessage;
+			*p++ = OSSL_PARAM_construct_int(OSSL_SIGNATURE_PARAM_MESSAGE_ENCODING, &local_encode_raw);
+		}
+		else if (slhdsaSignatureParam->additionalContext.size() > 0)
 		{
 			context = slhdsaSignatureParam->additionalContext;
 			size_t contextSize = context.size();
@@ -96,6 +152,8 @@ bool OSSLSLHDSA::sign(PrivateKey *privateKey, const ByteString &dataToSign,
 			}
 			*p++ = OSSL_PARAM_construct_octet_string(OSSL_SIGNATURE_PARAM_CONTEXT_STRING, context.byte_str(), contextSize);
 		}
+
+		Hedge::Type type = slhdsaSignatureParam->hedgeType;
 		switch (type)
 		{
 		case Hedge::Type::DETERMINISTIC_REQUIRED:
@@ -149,7 +207,7 @@ bool OSSLSLHDSA::sign(PrivateKey *privateKey, const ByteString &dataToSign,
 		return false;
 	}
 	/* Calculate the required size for the signature by passing a NULL buffer. */
-	if (EVP_PKEY_sign(sctx, NULL, &len, dataToSign.const_byte_str(), dataToSign.size()) <= 0)
+	if (EVP_PKEY_sign(sctx, NULL, &len, input->const_byte_str(), input->size()) <= 0)
 	{
 		ERROR_MSG("SLH-DSA sign size query failed (0x%08lX)", ERR_get_error());
 		EVP_SIGNATURE_free(sig_alg);
@@ -158,7 +216,7 @@ bool OSSLSLHDSA::sign(PrivateKey *privateKey, const ByteString &dataToSign,
 	}
 	signature.resize(len);
 	ERR_clear_error();
-	int signRv = EVP_PKEY_sign(sctx, &signature[0], &len, dataToSign.const_byte_str(), dataToSign.size());
+	int signRv = EVP_PKEY_sign(sctx, &signature[0], &len, input->const_byte_str(), input->size());
 	unsigned long error = 0;
 	bool rngFailure = false;
 	bool hedgePreferred = slhdsaSignatureParam == NULL ||
@@ -188,7 +246,7 @@ bool OSSLSLHDSA::sign(PrivateKey *privateKey, const ByteString &dataToSign,
 		        slhdsaSignatureParam ? params : deterministicParams) > 0)
 		{
 			len = signature.size();
-			signRv = EVP_PKEY_sign(sctx, &signature[0], &len, dataToSign.const_byte_str(), dataToSign.size());
+			signRv = EVP_PKEY_sign(sctx, &signature[0], &len, input->const_byte_str(), input->size());
 		}
 	}
 	if (signRv <= 0)
@@ -334,11 +392,28 @@ bool OSSLSLHDSA::verify(PublicKey *publicKey, const ByteString &originalData,
 	}
 
 	OSSL_PARAM params[3], *p = params;
+
+	int local_encode_raw = MESSAGE_ENCODING_RAW;
 	const SLHDSAMechanismParam* slhdsaSignatureParam = dynamic_cast<const SLHDSAMechanismParam*>(mechanismParam);
 	ByteString context;
+	ByteString encodedMessage;
+	// Default (Pure SLH-DSA operation) just passes the message directly.
+	const ByteString* input = &originalData;
 	if (slhdsaSignatureParam != NULL)
 	{
-		if (slhdsaSignatureParam->additionalContext.size() > 0)
+		// If using Pure SLH-DSA, OpenSSL handles the message encoding, so we pass it the
+		// context string. If using HashSLH-DSA, the message encoding is instead built here
+		// to prepend the pre-hash OID along with the domain separator and context string.
+		if (slhdsaSignatureParam->hashOid.size() > 0)
+		{
+			if (!encodeHashSlhDsaMessage(slhdsaSignatureParam, originalData, encodedMessage))
+			{
+				return false;
+			}
+			input = &encodedMessage;
+			*p++ = OSSL_PARAM_construct_int(OSSL_SIGNATURE_PARAM_MESSAGE_ENCODING, &local_encode_raw);
+		}
+		else if (slhdsaSignatureParam->additionalContext.size() > 0)
 		{
 			context = slhdsaSignatureParam->additionalContext;
 			size_t contextSize = context.size();
@@ -398,7 +473,7 @@ bool OSSLSLHDSA::verify(PublicKey *publicKey, const ByteString &originalData,
 		return false;
 	}
 	int verifyRV = EVP_PKEY_verify(vctx, signature.const_byte_str(), signature.size(),
-	                               originalData.const_byte_str(), originalData.size());
+	                               input->const_byte_str(), input->size());
 	EVP_PKEY_CTX_free(vctx);
 	EVP_SIGNATURE_free(sig_alg);
 	if (verifyRV != 1)

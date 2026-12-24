@@ -29,16 +29,12 @@ class SLHDSATests : public CppUnit::TestFixture
 	CPPUNIT_TEST(testPKCS8);
 	CPPUNIT_TEST(testSigningVerifying);
 	CPPUNIT_TEST(testKnownAnswers);
+	CPPUNIT_TEST(testPreHashKnownAnswers);
+	CPPUNIT_TEST(testSigningVerifyingBadData);
 
-	CPPUNIT_TEST(testSigningVerifyingHedgePreferred);
-	CPPUNIT_TEST(testSigningVerifyingHedgePreferredWithContext);
-	CPPUNIT_TEST(testSigningVerifyingHedgePreferredWithContextTooLong);
-	CPPUNIT_TEST(testSigningVerifyingHedgeRequired);
-	CPPUNIT_TEST(testSigningVerifyingHedgeRequiredWithContext);
-	CPPUNIT_TEST(testSigningVerifyingHedgeRequiredWithContextTooLong);
-	CPPUNIT_TEST(testSigningVerifyingDeterministic);
-	CPPUNIT_TEST(testSigningVerifyingDeterministicWithContext);
-	CPPUNIT_TEST(testSigningVerifyingDeterministicWithContextTooLong);
+	CPPUNIT_TEST(testSigningVerifyingHedgeAndContext);
+	CPPUNIT_TEST(testSigningVerifyingPreHashedBadDigestLength);
+	CPPUNIT_TEST(testSigningVerifyingPreHashedDomainMixing);
 	CPPUNIT_TEST_SUITE_END();
 
 public:
@@ -54,16 +50,12 @@ public:
 	void testPKCS8();
 	void testSigningVerifying();
 	void testKnownAnswers();
+	void testPreHashKnownAnswers();
+	void testSigningVerifyingBadData();
 
-	void testSigningVerifyingHedgePreferred();
-	void testSigningVerifyingHedgePreferredWithContext();
-	void testSigningVerifyingHedgePreferredWithContextTooLong();
-	void testSigningVerifyingHedgeRequired();
-	void testSigningVerifyingHedgeRequiredWithContext();
-	void testSigningVerifyingHedgeRequiredWithContextTooLong();
-	void testSigningVerifyingDeterministic();
-	void testSigningVerifyingDeterministicWithContext();
-	void testSigningVerifyingDeterministicWithContextTooLong();
+	void testSigningVerifyingHedgeAndContext();
+	void testSigningVerifyingPreHashedBadDigestLength();
+	void testSigningVerifyingPreHashedDomainMixing();
 
 	void setUp();
 	void tearDown();

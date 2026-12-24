@@ -368,7 +368,7 @@ void SignVerifyTests::signVerifySingleData(size_t dataSize, CK_MECHANISM_TYPE me
 {
 	CK_RV rv;
 	CK_MECHANISM mechanism = { mechanismType, param, paramLen };
-	CK_BYTE signature[1024];
+	CK_BYTE signature[64 * 1024];
 	CK_ULONG ulSignatureLen = 0;
 
 	CPPUNIT_ASSERT(dataSize > 0);
@@ -1623,6 +1623,24 @@ void SignVerifyTests::testSLHDSASignVerify(CK_ULONG parameterSet)
 		{ CKH_DETERMINISTIC_REQUIRED,  data,   dataSize  },
 	};
 
+	// The data signed with CKM_HASH_SLH_DSA is a digest, so it must have the pre-hash's length.
+	struct PreHashCase
+	{
+		CK_HASH_SIGN_ADDITIONAL_CONTEXT params;
+		size_t digestSize;
+	};
+	PreHashCase preHashCases[] =
+	{
+		{ { CKH_HEDGE_PREFERRED, NULL, 0, CKM_SHA256 }, 32 },
+		{ { CKH_HEDGE_PREFERRED, data, dataSize, CKM_SHA256 }, 32 },
+		{ { CKH_HEDGE_PREFERRED, NULL, 0, CKM_SHA3_512 }, 64 },
+		{ { CKH_HEDGE_PREFERRED, data, dataSize, CKM_SHA3_512 }, 64 },
+		{ { CKH_HEDGE_REQUIRED, NULL, 0, CKM_SHA224 }, 28 },
+		{ { CKH_HEDGE_REQUIRED, data, dataSize, CKM_SHA224 }, 28 },
+		{ { CKH_DETERMINISTIC_REQUIRED, NULL, 0, CKM_SHA3_384 }, 48 },
+		{ { CKH_DETERMINISTIC_REQUIRED, data, dataSize, CKM_SHA3_384 }, 48 },
+	};
+
 	// Public Session keys
 	rv = generateSLHDSA(parameterSet,hSessionRW,IN_SESSION,IS_PUBLIC,IN_SESSION,IS_PUBLIC,hPuk,hPrk);
 	CPPUNIT_ASSERT(rv == CKR_OK);
@@ -1640,6 +1658,10 @@ void SignVerifyTests::testSLHDSASignVerify(CK_ULONG parameterSet)
 	signVerifyMulti(CKM_SLH_DSA, hSessionRO, hPuk,hPrk, &params[4], sizeof(params[4]));
 	signVerifySingle(CKM_SLH_DSA, hSessionRO, hPuk,hPrk, &params[5], sizeof(params[5]));
 	signVerifyMulti(CKM_SLH_DSA, hSessionRO, hPuk,hPrk, &params[5], sizeof(params[5]));
+	for (PreHashCase& preHash : preHashCases)
+	{
+		signVerifySingleData(preHash.digestSize, CKM_HASH_SLH_DSA, hSessionRO, hPuk, hPrk, &preHash.params, sizeof(preHash.params));
+	}
 
 	// Private Session Keys
 	rv = generateSLHDSA(parameterSet,hSessionRW,IN_SESSION,IS_PRIVATE,IN_SESSION,IS_PRIVATE,hPuk,hPrk);
@@ -1658,6 +1680,10 @@ void SignVerifyTests::testSLHDSASignVerify(CK_ULONG parameterSet)
 	signVerifyMulti(CKM_SLH_DSA, hSessionRO, hPuk,hPrk, &params[4], sizeof(params[4]));
 	signVerifySingle(CKM_SLH_DSA, hSessionRO, hPuk,hPrk, &params[5], sizeof(params[5]));
 	signVerifyMulti(CKM_SLH_DSA, hSessionRO, hPuk,hPrk, &params[5], sizeof(params[5]));
+	for (PreHashCase& preHash : preHashCases)
+	{
+		signVerifySingleData(preHash.digestSize, CKM_HASH_SLH_DSA, hSessionRO, hPuk, hPrk, &preHash.params, sizeof(preHash.params));
+	}
 
 	// Public Token Keys
 	rv = generateSLHDSA(parameterSet,hSessionRW,ON_TOKEN,IS_PUBLIC,ON_TOKEN,IS_PUBLIC,hPuk,hPrk);
@@ -1676,6 +1702,10 @@ void SignVerifyTests::testSLHDSASignVerify(CK_ULONG parameterSet)
 	signVerifyMulti(CKM_SLH_DSA, hSessionRO, hPuk,hPrk, &params[4], sizeof(params[4]));
 	signVerifySingle(CKM_SLH_DSA, hSessionRO, hPuk,hPrk, &params[5], sizeof(params[5]));
 	signVerifyMulti(CKM_SLH_DSA, hSessionRO, hPuk,hPrk, &params[5], sizeof(params[5]));
+	for (PreHashCase& preHash : preHashCases)
+	{
+		signVerifySingleData(preHash.digestSize, CKM_HASH_SLH_DSA, hSessionRO, hPuk, hPrk, &preHash.params, sizeof(preHash.params));
+	}
 
 	// Private Token Keys
 	rv = generateSLHDSA(parameterSet, hSessionRW,ON_TOKEN,IS_PRIVATE,ON_TOKEN,IS_PRIVATE,hPuk,hPrk);
@@ -1694,6 +1724,10 @@ void SignVerifyTests::testSLHDSASignVerify(CK_ULONG parameterSet)
 	signVerifyMulti(CKM_SLH_DSA, hSessionRO, hPuk,hPrk, &params[4], sizeof(params[4]));
 	signVerifySingle(CKM_SLH_DSA, hSessionRO, hPuk,hPrk, &params[5], sizeof(params[5]));
 	signVerifyMulti(CKM_SLH_DSA, hSessionRO, hPuk,hPrk, &params[5], sizeof(params[5]));
+	for (PreHashCase& preHash : preHashCases)
+	{
+		signVerifySingleData(preHash.digestSize, CKM_HASH_SLH_DSA, hSessionRO, hPuk, hPrk, &preHash.params, sizeof(preHash.params));
+	}
 }
 #endif
 
@@ -2158,6 +2192,20 @@ void SignVerifyTests::testSignInitWrongKeyType()
 	}
 #endif
 
+#ifdef WITH_SLH_DSA
+	// SLH-DSA mechanisms with RSA key
+	{
+		CK_MECHANISM mechanism = { CKM_SLH_DSA, NULL_PTR, 0 };
+		rv = CRYPTOKI_F_PTR( C_SignInit(hSession, &mechanism, hRsaPriv) );
+		CPPUNIT_ASSERT(rv == CKR_KEY_TYPE_INCONSISTENT);
+
+		CK_HASH_SIGN_ADDITIONAL_CONTEXT params = { CKH_HEDGE_PREFERRED, NULL, 0, CKM_SHA256 };
+		mechanism = { CKM_HASH_SLH_DSA, &params, sizeof(params) };
+		rv = CRYPTOKI_F_PTR( C_SignInit(hSession, &mechanism, hRsaPriv) );
+		CPPUNIT_ASSERT(rv == CKR_KEY_TYPE_INCONSISTENT);
+	}
+#endif
+
 	C_Logout(hSession);
 	C_CloseSession(hSession);
 }
@@ -2251,6 +2299,20 @@ void SignVerifyTests::testVerifyInitWrongKeyType()
 	// ML-DSA mechanism with RSA key
 	{
 		CK_MECHANISM mechanism = { CKM_ML_DSA, NULL_PTR, 0 };
+		rv = CRYPTOKI_F_PTR( C_VerifyInit(hSession, &mechanism, hRsaPub) );
+		CPPUNIT_ASSERT(rv == CKR_KEY_TYPE_INCONSISTENT);
+	}
+#endif
+
+#ifdef WITH_SLH_DSA
+	// SLH-DSA mechanisms with RSA key
+	{
+		CK_MECHANISM mechanism = { CKM_SLH_DSA, NULL_PTR, 0 };
+		rv = CRYPTOKI_F_PTR( C_VerifyInit(hSession, &mechanism, hRsaPub) );
+		CPPUNIT_ASSERT(rv == CKR_KEY_TYPE_INCONSISTENT);
+
+		CK_HASH_SIGN_ADDITIONAL_CONTEXT params = { CKH_HEDGE_PREFERRED, NULL, 0, CKM_SHA256 };
+		mechanism = { CKM_HASH_SLH_DSA, &params, sizeof(params) };
 		rv = CRYPTOKI_F_PTR( C_VerifyInit(hSession, &mechanism, hRsaPub) );
 		CPPUNIT_ASSERT(rv == CKR_KEY_TYPE_INCONSISTENT);
 	}
@@ -2749,6 +2811,244 @@ void SignVerifyTests::verifySLHDSAContexts(CK_SESSION_HANDLE session, CK_OBJECT_
 		else
 			rv = CRYPTOKI_F_PTR(C_Verify(session, data, dataLen, signature, signatureLen));
 		CPPUNIT_ASSERT_EQUAL(CK_RV(i == 2 ? CKR_OK : CKR_SIGNATURE_INVALID), rv);
+	}
+}
+
+/** Sign a digest with one SLH-DSA mechanism and check the result of verifying it with another. */
+void SignVerifyTests::signVerifyMismatchedSLHDSAParams(CK_BYTE_PTR digest, size_t digestSize, CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hPublicKey, CK_OBJECT_HANDLE hPrivateKey, CK_MECHANISM_PTR signMechanism, CK_MECHANISM_PTR verifyMechanism, CK_RV expectedRV)
+{
+	CK_RV rv;
+	CK_BYTE signature[64 * 1024];
+	CK_ULONG ulSignatureLen = sizeof(signature);
+
+	rv = CRYPTOKI_F_PTR( C_SignInit(hSession,signMechanism,hPrivateKey) );
+	CPPUNIT_ASSERT(rv==CKR_OK);
+
+	rv = CRYPTOKI_F_PTR( C_Sign(hSession,digest,digestSize,signature,&ulSignatureLen) );
+	CPPUNIT_ASSERT(rv==CKR_OK);
+
+	rv = CRYPTOKI_F_PTR( C_VerifyInit(hSession,verifyMechanism,hPublicKey) );
+	CPPUNIT_ASSERT(rv==CKR_OK);
+
+	rv = CRYPTOKI_F_PTR( C_Verify(hSession,digest,digestSize,signature,ulSignatureLen) );
+	CPPUNIT_ASSERT(rv==expectedRV);
+}
+
+/** A signature made with one set of HashSLH-DSA parameters must not verify under another */
+void SignVerifyTests::testHashSLHDSASignVerifyMismatchedParams()
+{
+	CK_RV rv;
+	CK_SESSION_HANDLE hSessionRO;
+	CK_SESSION_HANDLE hSessionRW;
+
+	// Ensure that we finalize any previous tests
+	CRYPTOKI_F_PTR( C_Finalize(NULL_PTR) );
+
+	rv = CRYPTOKI_F_PTR( C_Initialize(NULL_PTR) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	rv = CRYPTOKI_F_PTR( C_OpenSession(m_initializedTokenSlotID, CKF_SERIAL_SESSION, NULL_PTR, NULL_PTR, &hSessionRO) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	rv = CRYPTOKI_F_PTR( C_OpenSession(m_initializedTokenSlotID, CKF_SERIAL_SESSION | CKF_RW_SESSION, NULL_PTR, NULL_PTR, &hSessionRW) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	rv = CRYPTOKI_F_PTR( C_Login(hSessionRO,CKU_USER,m_userPin1,m_userPin1Length) );
+	CPPUNIT_ASSERT(rv==CKR_OK);
+
+	CK_OBJECT_HANDLE hPuk = CK_INVALID_HANDLE;
+	CK_OBJECT_HANDLE hPrk = CK_INVALID_HANDLE;
+
+	rv = generateSLHDSA(CKP_SLH_DSA_SHA2_128F, hSessionRW,IN_SESSION,IS_PUBLIC,IN_SESSION,IS_PUBLIC,hPuk,hPrk);
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	// A SHA-256 or SHA3-256 digest
+	CK_BYTE digest[32];
+	for (size_t i = 0; i < sizeof(digest); i++)
+		digest[i] = (CK_BYTE) i;
+
+	CK_BYTE contextAlice[] = "Alice";
+	CK_BYTE contextBob[] = "Bob";
+	CK_HASH_SIGN_ADDITIONAL_CONTEXT aliceParams = { CKH_HEDGE_PREFERRED, contextAlice, (CK_ULONG)(sizeof(contextAlice) - 1), CKM_SHA256 };
+	CK_HASH_SIGN_ADDITIONAL_CONTEXT bobParams = { CKH_HEDGE_PREFERRED, contextBob, (CK_ULONG)(sizeof(contextBob) - 1), CKM_SHA256 };
+	CK_HASH_SIGN_ADDITIONAL_CONTEXT noContextParams = { CKH_HEDGE_PREFERRED, NULL, 0, CKM_SHA256 };
+	CK_HASH_SIGN_ADDITIONAL_CONTEXT sha3Params = { CKH_HEDGE_PREFERRED, contextAlice, (CK_ULONG)(sizeof(contextAlice) - 1), CKM_SHA3_256 };
+	CK_HASH_SIGN_ADDITIONAL_CONTEXT unknownHedgeParams = aliceParams;
+	unknownHedgeParams.hedgeVariant = static_cast<CK_HEDGE_TYPE>(~0UL);
+	CK_SIGN_ADDITIONAL_CONTEXT pureParams = { CKH_HEDGE_PREFERRED, contextAlice, (CK_ULONG)(sizeof(contextAlice) - 1) };
+
+	CK_MECHANISM alice = { CKM_HASH_SLH_DSA, &aliceParams, sizeof(aliceParams) };
+	CK_MECHANISM bob = { CKM_HASH_SLH_DSA, &bobParams, sizeof(bobParams) };
+	CK_MECHANISM noContext = { CKM_HASH_SLH_DSA, &noContextParams, sizeof(noContextParams) };
+	CK_MECHANISM sha3 = { CKM_HASH_SLH_DSA, &sha3Params, sizeof(sha3Params) };
+	CK_MECHANISM unknownHedge = { CKM_HASH_SLH_DSA, &unknownHedgeParams, sizeof(unknownHedgeParams) };
+	CK_MECHANISM pure = { CKM_SLH_DSA, &pureParams, sizeof(pureParams) };
+
+	// Different context data
+	signVerifyMismatchedSLHDSAParams(digest, sizeof(digest), hSessionRO, hPuk, hPrk, &alice, &bob, CKR_SIGNATURE_INVALID);
+
+	// Context data on signing only
+	signVerifyMismatchedSLHDSAParams(digest, sizeof(digest), hSessionRO, hPuk, hPrk, &alice, &noContext, CKR_SIGNATURE_INVALID);
+
+	// Context data on verification only
+	signVerifyMismatchedSLHDSAParams(digest, sizeof(digest), hSessionRO, hPuk, hPrk, &noContext, &alice, CKR_SIGNATURE_INVALID);
+
+	// A different pre-hash with the same digest length
+	signVerifyMismatchedSLHDSAParams(digest, sizeof(digest), hSessionRO, hPuk, hPrk, &alice, &sha3, CKR_SIGNATURE_INVALID);
+
+	// Verified as pure SLH-DSA
+	signVerifyMismatchedSLHDSAParams(digest, sizeof(digest), hSessionRO, hPuk, hPrk, &alice, &pure, CKR_SIGNATURE_INVALID);
+
+	// Hedge only affects signing, so an unknown hedge is ignored for verification
+	signVerifyMismatchedSLHDSAParams(digest, sizeof(digest), hSessionRO, hPuk, hPrk, &alice, &unknownHedge, CKR_OK);
+}
+
+/** Invalid CKM_HASH_SLH_DSA parameters must be rejected, and the mechanism is single-part only */
+void SignVerifyTests::testHashSLHDSAInvalidParams()
+{
+	CK_RV rv;
+	CK_SESSION_HANDLE hSessionRO;
+	CK_SESSION_HANDLE hSessionRW;
+
+	// Ensure that we finalize any previous tests
+	CRYPTOKI_F_PTR( C_Finalize(NULL_PTR) );
+
+	rv = CRYPTOKI_F_PTR( C_Initialize(NULL_PTR) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	rv = CRYPTOKI_F_PTR( C_OpenSession(m_initializedTokenSlotID, CKF_SERIAL_SESSION, NULL_PTR, NULL_PTR, &hSessionRO) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	rv = CRYPTOKI_F_PTR( C_OpenSession(m_initializedTokenSlotID, CKF_SERIAL_SESSION | CKF_RW_SESSION, NULL_PTR, NULL_PTR, &hSessionRW) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	rv = CRYPTOKI_F_PTR( C_Login(hSessionRO,CKU_USER,m_userPin1,m_userPin1Length) );
+	CPPUNIT_ASSERT(rv==CKR_OK);
+
+	CK_OBJECT_HANDLE hPuk = CK_INVALID_HANDLE;
+	CK_OBJECT_HANDLE hPrk = CK_INVALID_HANDLE;
+
+	rv = generateSLHDSA(CKP_SLH_DSA_SHA2_128F, hSessionRW,IN_SESSION,IS_PUBLIC,IN_SESSION,IS_PUBLIC,hPuk,hPrk);
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	CK_BYTE longContext[256] = { 0 };
+	CK_HASH_SIGN_ADDITIONAL_CONTEXT validParams = { CKH_HEDGE_PREFERRED, NULL, 0, CKM_SHA256 };
+	CK_HASH_SIGN_ADDITIONAL_CONTEXT tooLongContext = { CKH_HEDGE_PREFERRED, longContext, sizeof(longContext), CKM_SHA256 };
+	CK_HASH_SIGN_ADDITIONAL_CONTEXT nullContext = { CKH_HEDGE_PREFERRED, NULL, 3, CKM_SHA256 };
+	CK_HASH_SIGN_ADDITIONAL_CONTEXT shakePreHash = { CKH_HEDGE_PREFERRED, NULL, 0, CKM_SHAKE_256_KEY_DERIVE };
+	CK_HASH_SIGN_ADDITIONAL_CONTEXT unknownPreHash = { CKH_HEDGE_PREFERRED, NULL, 0, CKM_MD5 };
+
+	CK_MECHANISM mechanisms[] = {
+		{ CKM_HASH_SLH_DSA, NULL_PTR, 0 },
+		// Wrong parameter length
+		{ CKM_HASH_SLH_DSA, &validParams, sizeof(validParams) - 1 },
+		{ CKM_HASH_SLH_DSA, &validParams, sizeof(validParams) + 1 },
+		// Context data longer than 255 bytes
+		{ CKM_HASH_SLH_DSA, &tooLongContext, sizeof(tooLongContext) },
+		// Non-zero context length with a NULL context pointer
+		{ CKM_HASH_SLH_DSA, &nullContext, sizeof(nullContext) },
+		// SHAKE cannot be named as a pre-hash in PKCS#11 v3.2
+		{ CKM_HASH_SLH_DSA, &shakePreHash, sizeof(shakePreHash) },
+		// Not a pre-hash allowed for HashSLH-DSA
+		{ CKM_HASH_SLH_DSA, &unknownPreHash, sizeof(unknownPreHash) }
+	};
+
+	for (size_t i = 0; i < sizeof(mechanisms) / sizeof(CK_MECHANISM); i++)
+	{
+		rv = CRYPTOKI_F_PTR( C_SignInit(hSessionRO,&mechanisms[i],hPrk) );
+		CPPUNIT_ASSERT_EQUAL((CK_RV) CKR_ARGUMENTS_BAD, rv);
+
+		rv = CRYPTOKI_F_PTR( C_VerifyInit(hSessionRO,&mechanisms[i],hPuk) );
+		CPPUNIT_ASSERT_EQUAL((CK_RV) CKR_ARGUMENTS_BAD, rv);
+	}
+
+	// An unknown hedge should be rejected for signing, but ignored for verification
+	CK_HASH_SIGN_ADDITIONAL_CONTEXT unknownHedge = validParams;
+	unknownHedge.hedgeVariant = static_cast<CK_HEDGE_TYPE>(~0UL);
+	CK_MECHANISM unknownHedgeMechanism = { CKM_HASH_SLH_DSA, &unknownHedge, sizeof(unknownHedge) };
+	rv = CRYPTOKI_F_PTR( C_SignInit(hSessionRO,&unknownHedgeMechanism,hPrk) );
+	CPPUNIT_ASSERT_EQUAL((CK_RV) CKR_ARGUMENTS_BAD, rv);
+
+	CK_BYTE digest[32] = { 0 };
+	CK_MECHANISM mechanism = { CKM_HASH_SLH_DSA, &validParams, sizeof(validParams) };
+	rv = CRYPTOKI_F_PTR( C_SignInit(hSessionRO,&mechanism,hPrk) );
+	CPPUNIT_ASSERT(rv==CKR_OK);
+	rv = CRYPTOKI_F_PTR( C_SignUpdate(hSessionRO,digest,sizeof(digest)) );
+	CPPUNIT_ASSERT_EQUAL((CK_RV) CKR_OPERATION_NOT_INITIALIZED, rv);
+
+	rv = CRYPTOKI_F_PTR( C_VerifyInit(hSessionRO,&mechanism,hPuk) );
+	CPPUNIT_ASSERT(rv==CKR_OK);
+	rv = CRYPTOKI_F_PTR( C_VerifyUpdate(hSessionRO,digest,sizeof(digest)) );
+	CPPUNIT_ASSERT_EQUAL((CK_RV) CKR_OPERATION_NOT_INITIALIZED, rv);
+}
+
+/** CKM_HASH_SLH_DSA must reject data that does not have the digest length of the pre-hash */
+void SignVerifyTests::testHashSLHDSAWrongDigestLength()
+{
+	CK_RV rv;
+	CK_SESSION_HANDLE hSessionRO;
+	CK_SESSION_HANDLE hSessionRW;
+
+	// Ensure that we finalize any previous tests
+	CRYPTOKI_F_PTR( C_Finalize(NULL_PTR) );
+
+	rv = CRYPTOKI_F_PTR( C_Initialize(NULL_PTR) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	rv = CRYPTOKI_F_PTR( C_OpenSession(m_initializedTokenSlotID, CKF_SERIAL_SESSION, NULL_PTR, NULL_PTR, &hSessionRO) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	rv = CRYPTOKI_F_PTR( C_OpenSession(m_initializedTokenSlotID, CKF_SERIAL_SESSION | CKF_RW_SESSION, NULL_PTR, NULL_PTR, &hSessionRW) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	rv = CRYPTOKI_F_PTR( C_Login(hSessionRO, CKU_USER, m_userPin1, m_userPin1Length) );
+	CPPUNIT_ASSERT(rv==CKR_OK);
+
+	CK_OBJECT_HANDLE hPuk = CK_INVALID_HANDLE;
+	CK_OBJECT_HANDLE hPrk = CK_INVALID_HANDLE;
+
+	rv = generateSLHDSA(CKP_SLH_DSA_SHA2_128F, hSessionRW, IN_SESSION, IS_PUBLIC, IN_SESSION, IS_PUBLIC, hPuk, hPrk);
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	CK_HASH_SIGN_ADDITIONAL_CONTEXT params = { CKH_HEDGE_PREFERRED, NULL, 0, CKM_SHA256 };
+	CK_MECHANISM mechanism = { CKM_HASH_SLH_DSA, &params, sizeof(params) };
+
+	// A SHA-256 digest is 32 bytes, so use data that is one byte shorter or longer
+	const CK_ULONG digestLen = 32;
+	CK_BYTE data[digestLen + 1] = { 0 };
+	const CK_ULONG wrongLengths[] = { digestLen - 1, digestLen + 1 };
+	CK_BYTE signature[64 * 1024];
+	CK_ULONG ulSignatureLen;
+
+	// For signing, both the size query and subsequent signing call should reject the invalid digest
+	for (const CK_ULONG dataLen : wrongLengths)
+	{
+		rv = CRYPTOKI_F_PTR( C_SignInit(hSessionRO, &mechanism, hPrk) );
+		CPPUNIT_ASSERT(rv==CKR_OK);
+		ulSignatureLen = 0;
+		rv = CRYPTOKI_F_PTR( C_Sign(hSessionRO, data, dataLen, NULL_PTR, &ulSignatureLen) );
+		CPPUNIT_ASSERT_EQUAL((CK_RV) CKR_DATA_LEN_RANGE, rv);
+
+		rv = CRYPTOKI_F_PTR( C_SignInit(hSessionRO, &mechanism, hPrk) );
+		CPPUNIT_ASSERT(rv==CKR_OK);
+		ulSignatureLen = sizeof(signature);
+		rv = CRYPTOKI_F_PTR( C_Sign(hSessionRO, data, dataLen, signature, &ulSignatureLen) );
+		CPPUNIT_ASSERT_EQUAL((CK_RV) CKR_DATA_LEN_RANGE, rv);
+	}
+
+	rv = CRYPTOKI_F_PTR( C_SignInit(hSessionRO, &mechanism, hPrk) );
+	CPPUNIT_ASSERT(rv==CKR_OK);
+	ulSignatureLen = sizeof(signature);
+	rv = CRYPTOKI_F_PTR( C_Sign(hSessionRO, data, digestLen, signature, &ulSignatureLen) );
+	CPPUNIT_ASSERT(rv==CKR_OK);
+
+	// For verifying, the call should likewise error for the invalid digest lengths
+	for (const CK_ULONG dataLen : wrongLengths)
+	{
+		rv = CRYPTOKI_F_PTR( C_VerifyInit(hSessionRO, &mechanism, hPuk) );
+		CPPUNIT_ASSERT(rv==CKR_OK);
+		rv = CRYPTOKI_F_PTR( C_Verify(hSessionRO, data, dataLen, signature, ulSignatureLen) );
+		CPPUNIT_ASSERT_EQUAL((CK_RV) CKR_DATA_LEN_RANGE, rv);
 	}
 }
 
