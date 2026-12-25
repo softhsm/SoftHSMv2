@@ -35,6 +35,7 @@
 
 #include "config.h"
 #include "ECPublicKey.h"
+#include <openssl/evp.h>
 #include <openssl/ec.h>
 
 class OSSLECPublicKey : public ECPublicKey
@@ -43,7 +44,7 @@ public:
 	// Constructors
 	OSSLECPublicKey();
 
-	OSSLECPublicKey(const EC_KEY* inECKEY);
+	OSSLECPublicKey(const EVP_PKEY* inPKEY);
 
 	// Destructor
 	virtual ~OSSLECPublicKey();
@@ -62,14 +63,17 @@ public:
 	virtual void setQ(const ByteString& inQ);
 
 	// Set from OpenSSL representation
-	virtual void setFromOSSL(const EC_KEY* inECKEY);
+	virtual void setFromOSSL(const EVP_PKEY* inPKEY);
 
 	// Retrieve the OpenSSL representation of the key
-	EC_KEY* getOSSLKey();
+	EVP_PKEY* getOSSLKey();
 
 private:
+	// Create the OpenSSL representation of the key
+	void createOSSLKey();
+
 	// The internal OpenSSL representation
-	EC_KEY* eckey;
+	EVP_PKEY* pkey;
 };
 
 #endif // !_SOFTHSM_V2_OSSLDSAPUBLICKEY_H

@@ -415,30 +415,14 @@ bool OSSLECDSA::verify(PublicKey* publicKey, const ByteString& originalData,
 	}
 
 	OSSLECPublicKey* pk = (OSSLECPublicKey*) publicKey;
-	EC_KEY* eckey = pk->getOSSLKey();
+	EVP_PKEY* pkey = pk->getOSSLKey();
 
-	if (eckey == NULL)
+	if (pkey == NULL)
 	{
 		ERROR_MSG("Could not get the OpenSSL public key");
 
 		return false;
 	}
-
-	// Use the OpenSSL implementation and not any engine
-#if OPENSSL_VERSION_NUMBER < 0x10100000L || defined(LIBRESSL_VERSION_NUMBER)
-
-#ifdef WITH_FIPS
-	if (FIPS_mode())
-		ECDSA_set_method(eckey, FIPS_ecdsa_openssl());
-	else
-		ECDSA_set_method(eckey, ECDSA_OpenSSL());
-#else
-	ECDSA_set_method(eckey, ECDSA_OpenSSL());
-#endif
-
-#else
-	EC_KEY_set_method(eckey, EC_KEY_OpenSSL());
-#endif
 
 	// Perform the verify operation
 	size_t len = pk->getOrderLength();
@@ -489,7 +473,19 @@ bool OSSLECDSA::verify(PublicKey* publicKey, const ByteString& originalData,
         delete digest;
     }
 
-	int ret = ECDSA_do_verify(prepDataToSign.const_byte_str(), prepDataToSign.size(), sig, eckey);
+	int derLen = i2d_ECDSA_SIG(sig, NULL);
+	ByteString derSig;
+	derSig.resize(derLen > 0 ? derLen : 0);
+	unsigned char* derPtr = derLen > 0 ? &derSig[0] : NULL;
+	EVP_PKEY_CTX* verifyCtx = EVP_PKEY_CTX_new(pkey, NULL);
+	int ret = -1;
+	if (derLen > 0 && i2d_ECDSA_SIG(sig, &derPtr) == derLen &&
+	    verifyCtx != NULL && EVP_PKEY_verify_init(verifyCtx) > 0)
+	{
+		ret = EVP_PKEY_verify(verifyCtx, derSig.const_byte_str(), derSig.size(),
+				      prepDataToSign.const_byte_str(), prepDataToSign.size());
+	}
+	EVP_PKEY_CTX_free(verifyCtx);
 	if (ret != 1)
 	{
 		if (ret < 0)
@@ -625,30 +621,14 @@ bool OSSLECDSA::verifyFinal(const ByteString& signature)
 	}
 
 	// Get the OpenSSL key
-	EC_KEY* eckey = pk->getOSSLKey();
+	EVP_PKEY* pkey = pk->getOSSLKey();
 
-	if (eckey == NULL)
+	if (pkey == NULL)
 	{
 		ERROR_MSG("Could not get the OpenSSL public key");
 
 		return false;
 	}
-
-	// Use the OpenSSL implementation and not any engine
-#if OPENSSL_VERSION_NUMBER < 0x10100000L || defined(LIBRESSL_VERSION_NUMBER)
-
-#ifdef WITH_FIPS
-	if (FIPS_mode())
-		ECDSA_set_method(eckey, FIPS_ecdsa_openssl());
-	else
-		ECDSA_set_method(eckey, ECDSA_OpenSSL());
-#else
-	ECDSA_set_method(eckey, ECDSA_OpenSSL());
-#endif
-
-#else
-	EC_KEY_set_method(eckey, EC_KEY_OpenSSL());
-#endif
 
 	// Perform the verify operation
 	size_t len = pk->getOrderLength();
@@ -683,7 +663,19 @@ bool OSSLECDSA::verifyFinal(const ByteString& signature)
 		return false;
 	}
 
-	int ret = ECDSA_do_verify(hash.const_byte_str(), hash.size(), sig, eckey);
+	int derLen = i2d_ECDSA_SIG(sig, NULL);
+	ByteString derSig;
+	derSig.resize(derLen > 0 ? derLen : 0);
+	unsigned char* derPtr = derLen > 0 ? &derSig[0] : NULL;
+	EVP_PKEY_CTX* verifyCtx = EVP_PKEY_CTX_new(pkey, NULL);
+	int ret = -1;
+	if (derLen > 0 && i2d_ECDSA_SIG(sig, &derPtr) == derLen &&
+	    verifyCtx != NULL && EVP_PKEY_verify_init(verifyCtx) > 0)
+	{
+		ret = EVP_PKEY_verify(verifyCtx, derSig.const_byte_str(), derSig.size(),
+				      hash.const_byte_str(), hash.size());
+	}
+	EVP_PKEY_CTX_free(verifyCtx);
 	if (ret != 1)
 	{
 		if (ret < 0)
@@ -759,7 +751,17 @@ bool OSSLECDSA::generateKeyPair(AsymmetricKeyPair** ppKeyPair, AsymmetricParamet
 	// Create an asymmetric key-pair object to return
 	OSSLECKeyPair* kp = new OSSLECKeyPair();
 
-	((OSSLECPublicKey*) kp->getPublicKey())->setFromOSSL(eckey);
+	EVP_PKEY* pkey = EVP_PKEY_new();
+	if (pkey == NULL || !EVP_PKEY_assign_EC_KEY(pkey, EC_KEY_dup(eckey)))
+	{
+		ERROR_MSG("Failed to wrap ECDSA public key");
+		EVP_PKEY_free(pkey);
+		EC_KEY_free(eckey);
+		delete kp;
+		return false;
+	}
+	((OSSLECPublicKey*) kp->getPublicKey())->setFromOSSL(pkey);
+	EVP_PKEY_free(pkey);
 	((OSSLECPrivateKey*) kp->getPrivateKey())->setFromOSSL(eckey);
 
 	*ppKeyPair = kp;
