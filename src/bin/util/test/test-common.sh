@@ -19,6 +19,7 @@
 #   openssl          – wrapper running $OPENSSL
 #   softhsm2_tool    – runs softhsm2-util with --module $P11MODULE
 #   is_botan_module  – succeeds when the module is built with Botan
+#   is_eddsa_module  – succeeds when the module has OpenSSL EDDSA support
 #   setup_tokendir   – creates $TOKEN_DIR from $TOKEN_DIR_NAME and writes
 #                      softhsm2.conf, exported as SOFTHSM2_CONF
 #   clean_tokendir   – removes $TOKEN_DIR
@@ -43,7 +44,11 @@ if test "$RUNNER_OS" = "Windows" ; then
 		fi
 	done
 else
-	if ! D=$(cd ../../../lib/.libs/ 2>/dev/null && pwd) ; then
+	if test -n "${top_builddir:-}" && test -d "$top_builddir/src/lib/.libs" ; then
+		D=$(cd "$top_builddir/src/lib/.libs" && pwd)
+	elif test -n "${top_builddir:-}" && test -f "$top_builddir/src/lib/libsofthsm2.so" ; then
+		D=$(cd "$top_builddir/src/lib" && pwd)
+	elif ! D=$(cd ../../../lib/.libs/ 2>/dev/null && pwd) ; then
 		D=
 	fi
 fi
@@ -72,6 +77,10 @@ fi
 
 is_botan_module() {
 	test "$(strings "$P11MODULE" | grep -c botan)" -gt 0
+}
+
+is_eddsa_module() {
+	test "$(strings "$P11MODULE" | grep -c "OpenSSL EDDSA Private Key")" -gt 0
 }
 
 CWD=$(pwd)

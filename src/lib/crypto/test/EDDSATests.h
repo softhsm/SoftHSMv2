@@ -40,6 +40,7 @@ class EDDSATests : public CppUnit::TestFixture
 {
 	CPPUNIT_TEST_SUITE(EDDSATests);
 	CPPUNIT_TEST(testKeyGeneration);
+	CPPUNIT_TEST(testRawPublicKeyPoint);
 	CPPUNIT_TEST(testSerialisation);
 	CPPUNIT_TEST(testPKCS8);
 	CPPUNIT_TEST(testSigningVerifying);
@@ -56,6 +57,7 @@ class EDDSATests : public CppUnit::TestFixture
 
 public:
 	void testKeyGeneration();
+	void testRawPublicKeyPoint();
 	void testSerialisation();
 	void testPKCS8();
 	void testSigningVerifying();

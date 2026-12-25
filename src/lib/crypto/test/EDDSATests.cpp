@@ -44,8 +44,13 @@
 #include "EDPublicKey.h"
 #include "EDPrivateKey.h"
 #include "EDDSAMechanismParam.h"
+#include "DerUtil.h"
 #ifdef WITH_OPENSSL
+#include "OSSLEDPublicKey.h"
 #include <openssl/opensslv.h>
+#endif
+#ifdef WITH_BOTAN
+#include "BotanEDPublicKey.h"
 #endif
 
 // Contexts and pre-hashing need OpenSSL 3.2 or later; Botan 2.X has no context support at all
@@ -178,6 +183,42 @@ void EDDSATests::testKeyGeneration()
 
 		eddsa->recycleParameters(p);
 		eddsa->recycleKeyPair(kp);
+	}
+}
+
+void EDDSATests::testRawPublicKeyPoint()
+{
+	struct {
+		ByteString curve;
+		ByteString raw;
+	} cases[] = {
+		{ ByteString(ED25519_CURVE), ByteString("fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025") },
+		{ ByteString("130a63757276653235353139"), ByteString("8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a") }
+	};
+
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
+	{
+		EDPublicKey* pub = (EDPublicKey*) eddsa->newPublicKey();
+		pub->setEC(cases[i].curve);
+		pub->setA(cases[i].raw);
+#ifdef WITH_OPENSSL
+		OSSLEDPublicKey* osslPub = static_cast<OSSLEDPublicKey*>(pub);
+		CPPUNIT_ASSERT(osslPub->getOSSLKey() != NULL);
+#endif
+#ifdef WITH_BOTAN
+		BotanEDPublicKey* botanPub = static_cast<BotanEDPublicKey*>(pub);
+		CPPUNIT_ASSERT(botanPub->getBotanKey() != NULL);
+#endif
+
+		pub->setA(DERUTIL::raw2Octet(cases[i].raw));
+#ifdef WITH_OPENSSL
+		CPPUNIT_ASSERT(osslPub->getOSSLKey() != NULL);
+#endif
+#ifdef WITH_BOTAN
+		CPPUNIT_ASSERT(botanPub->getBotanKey() != NULL);
+#endif
+
+		eddsa->recyclePublicKey(pub);
 	}
 }
 

@@ -160,7 +160,9 @@ void BotanEDPublicKey::createBotanKey()
 
 		try
 		{
-			ByteString raw = DERUTIL::octet2Raw(a);
+			ByteString raw = a;
+			if (raw.size() != 32)
+				raw = DERUTIL::octet2Raw(a);
 			size_t len = raw.size();
 			if (len == 0) return;
 
