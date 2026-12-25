@@ -33,6 +33,7 @@
 #include "config.h"
 #include "log.h"
 #include "OSSLRSA.h"
+#include "OSSLComp.h"
 #include "OSSLUtil.h"
 #include "CryptoFactory.h"
 #include "RSAParameters.h"
@@ -43,6 +44,18 @@
 #include <openssl/evp.h>
 #include <openssl/pem.h>
 #include <openssl/err.h>
+#include <string.h>
+
+// Copy the OAEP label, OpenSSL takes over the copy
+static unsigned char* copyLabel(const ByteString& label)
+{
+	if (label.size() == 0) return NULL;
+
+	unsigned char* copy = (unsigned char*) OPENSSL_malloc(label.size());
+	if (copy != NULL) memcpy(copy, label.const_byte_str(), label.size());
+
+	return copy;
+}
 
 // Constructor
 OSSLRSA::OSSLRSA()
@@ -1527,9 +1540,7 @@ bool OSSLRSA::encrypt(PublicKey* publicKey, const ByteString& data,
 	}
 	if (osslPadding == RSA_PKCS1_OAEP_PADDING)
 	{
-		void* labelData = NULL;
-		if (oaepParam->label.size() != 0)
-			labelData = OPENSSL_memdup(oaepParam->label.const_byte_str(), oaepParam->label.size());
+		unsigned char* labelData = copyLabel(oaepParam->label);
 
 		if ((EVP_PKEY_CTX_set_rsa_oaep_md(ctx, hash) <= 0) ||
 			(EVP_PKEY_CTX_set_rsa_mgf1_md(ctx, mgf) <= 0))
@@ -1539,7 +1550,9 @@ bool OSSLRSA::encrypt(PublicKey* publicKey, const ByteString& data,
 			ERROR_MSG("Set OAEP parameters for RSA encryption failed (0x%08X)", ERR_get_error());
 			return false;
 		}
-		if (EVP_PKEY_CTX_set0_rsa_oaep_label(ctx, labelData,  oaepParam->label.size()) <= 0)
+		// OpenSSL before 3.0.12 fails to set an empty label
+		if (oaepParam->label.size() != 0 &&
+		    EVP_PKEY_CTX_set0_rsa_oaep_label(ctx, labelData,  oaepParam->label.size()) <= 0)
 		{
 			OPENSSL_free(labelData);
 			EVP_PKEY_CTX_free(ctx);
@@ -1707,9 +1720,7 @@ bool OSSLRSA::decrypt(PrivateKey* privateKey, const ByteString& encryptedData,
 	}
 	if (osslPadding == RSA_PKCS1_OAEP_PADDING)
 	{
-		void* labelData = NULL;
-		if (oaepParam->label.size() != 0)
-			labelData = OPENSSL_memdup(oaepParam->label.const_byte_str(), oaepParam->label.size());
+		unsigned char* labelData = copyLabel(oaepParam->label);
 		if ((EVP_PKEY_CTX_set_rsa_oaep_md(ctx, hash) <= 0) ||
 			(EVP_PKEY_CTX_set_rsa_mgf1_md(ctx, mgf) <= 0))
 		{
@@ -1718,7 +1729,9 @@ bool OSSLRSA::decrypt(PrivateKey* privateKey, const ByteString& encryptedData,
 			ERROR_MSG("Set OAEP parameters for RSA decryption failed (0x%08X)", ERR_get_error());
 			return false;
 		}
-		if (EVP_PKEY_CTX_set0_rsa_oaep_label(ctx, labelData, oaepParam->label.size()) <= 0)
+		// OpenSSL before 3.0.12 fails to set an empty label
+		if (oaepParam->label.size() != 0 &&
+		    EVP_PKEY_CTX_set0_rsa_oaep_label(ctx, labelData, oaepParam->label.size()) <= 0)
 		{
 			OPENSSL_free(labelData);
 			EVP_PKEY_CTX_free(ctx);
@@ -1775,7 +1788,7 @@ bool OSSLRSA::generateKeyPair(AsymmetricKeyPair** ppKeyPair, AsymmetricParameter
 	unsigned long e = params->getE().long_val();
 
 	// Check the public exponent
-	if ((e == 0) || (e % 2 != 1))
+	if ((e < 3) || (e % 2 != 1))
 	{
 		ERROR_MSG("Invalid RSA public exponent %d", e);
 
@@ -1795,11 +1808,7 @@ bool OSSLRSA::generateKeyPair(AsymmetricKeyPair** ppKeyPair, AsymmetricParameter
 	}
 	if ((EVP_PKEY_keygen_init(ctx) <= 0) ||
 		(EVP_PKEY_CTX_set_rsa_keygen_bits(ctx, params->getBitLength()) <= 0) ||
-#if OPENSSL_VERSION_NUMBER >= 0x30000000L
 		(EVP_PKEY_CTX_set1_rsa_keygen_pubexp(ctx, bn_e) <= 0))
-#else
-		(EVP_PKEY_CTX_set_rsa_keygen_pubexp(ctx, bn_e) <= 0))
-#endif
 	{
 		ERROR_MSG("Failed  to set RSA key generation parameters (0x%08X)", ERR_get_error());
 		EVP_PKEY_CTX_free(ctx);
@@ -1810,16 +1819,21 @@ bool OSSLRSA::generateKeyPair(AsymmetricKeyPair** ppKeyPair, AsymmetricParameter
 	{
 		ERROR_MSG("RSA key generation failed (0x%08X)", ERR_get_error());
 		EVP_PKEY_CTX_free(ctx);
-#if OPENSSL_VERSION_NUMBER >= 0x30000000L
 		BN_free(bn_e);
-#endif
 		return false;
 	}
 
 	EVP_PKEY_CTX_free(ctx);
-#if OPENSSL_VERSION_NUMBER >= 0x30000000L
 	BN_free(bn_e);
-#endif
+
+	// Some libraries round the size down
+	if ((size_t) EVP_PKEY_bits(rsa) != params->getBitLength())
+	{
+		ERROR_MSG("This RSA key size (%lu) is not supported", params->getBitLength());
+		EVP_PKEY_free(rsa);
+		return false;
+	}
+
 	// Create an asymmetric key-pair object to return
 	OSSLRSAKeyPair* kp = new OSSLRSAKeyPair();
 
@@ -1836,12 +1850,7 @@ bool OSSLRSA::generateKeyPair(AsymmetricKeyPair** ppKeyPair, AsymmetricParameter
 
 unsigned long OSSLRSA::getMinKeySize()
 {
-#ifdef WITH_FIPS
-	// OPENSSL_RSA_FIPS_MIN_MODULUS_BITS is 1024
-	return 1024;
-#else
 	return 512;
-#endif
 }
 
 unsigned long OSSLRSA::getMaxKeySize()

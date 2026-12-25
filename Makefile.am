@@ -18,7 +18,6 @@ endif
 EXTRA_DIST =	$(srcdir)/CMakeLists.txt \
 		$(srcdir)/CMAKE-NOTES.md \
 		$(srcdir)/config.h.in.cmake \
-		$(srcdir)/FIPS-NOTES.md \
 		$(srcdir)/LICENSE \
 		$(srcdir)/m4/*.m4 \
 		$(srcdir)/cmake/modules/*.cmake \

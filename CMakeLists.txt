@@ -12,7 +12,6 @@ option(ENABLE_MLDSA "Enable support for ML-DSA" OFF)
 option(ENABLE_SLHDSA "Enable support for SLH-DSA" OFF)
 option(ENABLE_MLKEM "Enable support for ML-KEM" OFF)
 option(ENABLE_GOST "Enable support for GOST" OFF)
-option(ENABLE_FIPS "Enable support for FIPS 140-2 mode" OFF)
 option(ENABLE_P11_KIT "Enable p11-kit integration" ON)
 option(ENABLE_PEDANTIC "Enable pedantic compile mode" OFF)
 option(ENABLE_STRICT "Enable strict compile mode" ON)
@@ -20,7 +19,7 @@ option(ENABLE_STATIC "Build static libraries" ON)
 option(WITH_OBJECTSTORE_BACKEND_DB "Build with object store backend database (SQLite3)" OFF)
 option(WITH_MIGRATE "Build migration tool. Requires SQLite3." OFF)
 set(WITH_CRYPTO_BACKEND "openssl"
-    CACHE STRING "Select crypto backend (openssl|botan)")
+    CACHE STRING "Select crypto backend (openssl|openssl-v3|openssl-v1|openssl-libressl|openssl-awslc|botan)")
 set(TEST_OBJECTSTORE_BACKEND "file"
     CACHE STRING "Select object store backend that the tests run with (file|db)")
 set(WITH_P11_KIT ""

@@ -15,7 +15,9 @@ Some options (more can be found in CMakeLists.txt):
 	-DENABLE_SLHDSA=ON		Enable support for SLH-DSA
 	-DENABLE_MLKEM=ON		Enable support for ML-KEM
 	-DWITH_MIGRATE=ON		Build migration tool
-	-DWITH_CRYPTO_BACKEND=openssl	Select crypto backend (openssl|botan)
+	-DWITH_CRYPTO_BACKEND=openssl	Select crypto backend (openssl|openssl-v3|
+					openssl-v1|openssl-libressl|
+					openssl-awslc|botan)
 
 ## Compile
 

@@ -33,26 +33,24 @@
 #include "config.h"
 #ifdef WITH_ECC
 #include "log.h"
+#include "OSSLComp.h"
 #include "OSSLECPrivateKey.h"
 #include "OSSLUtil.h"
 #include <openssl/bn.h>
-#include <openssl/x509.h>
+#include <openssl/ec.h>
+#include <string.h>
 
 // Constructors
 OSSLECPrivateKey::OSSLECPrivateKey()
 {
-	eckey = EC_KEY_new();
-
-	// For PKCS#8 encoding
-	EC_KEY_set_enc_flags(eckey, EC_PKEY_NO_PUBKEY);
+	eckey = NULL;
+	orderLength = 0;
 }
 
-OSSLECPrivateKey::OSSLECPrivateKey(const EC_KEY* inECKEY)
+OSSLECPrivateKey::OSSLECPrivateKey(const EVP_PKEY* inECKEY)
 {
-	eckey = EC_KEY_new();
-
-	// For PKCS#8 encoding
-	EC_KEY_set_enc_flags(eckey, EC_PKEY_NO_PUBKEY);
+	eckey = NULL;
+	orderLength = 0;
 
 	setFromOSSL(inECKEY);
 }
@@ -60,7 +58,7 @@ OSSLECPrivateKey::OSSLECPrivateKey(const EC_KEY* inECKEY)
 // Destructor
 OSSLECPrivateKey::~OSSLECPrivateKey()
 {
-	EC_KEY_free(eckey);
+	resetOSSLKey();
 }
 
 // The type
@@ -69,27 +67,15 @@ OSSLECPrivateKey::~OSSLECPrivateKey()
 // Get the base point order length
 unsigned long OSSLECPrivateKey::getOrderLength() const
 {
-	const EC_GROUP* grp = EC_KEY_get0_group(eckey);
-	if (grp != NULL)
-	{
-		BIGNUM* order = BN_new();
-		if (order == NULL)
-			return 0;
-		if (!EC_GROUP_get_order(grp, order, NULL))
-		{
-			BN_clear_free(order);
-			return 0;
-		}
-		unsigned long len = BN_num_bytes(order);
-		BN_clear_free(order);
-		return len;
-	}
-	return 0;
+	return orderLength;
 }
 
 // Set from OpenSSL representation
-void OSSLECPrivateKey::setFromOSSL(const EC_KEY* inECKEY)
+void OSSLECPrivateKey::setFromOSSL(const EVP_PKEY* inPKEY)
 {
+	const EC_KEY* inECKEY = EVP_PKEY_get0_EC_KEY(const_cast<EVP_PKEY*>(inPKEY));
+	if (inECKEY == NULL) return;
+
 	const EC_GROUP* grp = EC_KEY_get0_group(inECKEY);
 	if (grp != NULL)
 	{
@@ -115,73 +101,79 @@ void OSSLECPrivateKey::setD(const ByteString& inD)
 {
 	ECPrivateKey::setD(inD);
 
-	BIGNUM* pk = OSSL::byteString2bn(inD);
-	EC_KEY_set_private_key(eckey, pk);
-	BN_clear_free(pk);
+	resetOSSLKey();
 }
-
 
 // Setters for the EC public key components
 void OSSLECPrivateKey::setEC(const ByteString& inEC)
 {
 	ECPrivateKey::setEC(inEC);
 
-	EC_GROUP* grp = OSSL::byteString2grp(inEC);
-	EC_KEY_set_group(eckey, grp);
-	EC_GROUP_free(grp);
+	orderLength = OSSL::getECOrderLength(inEC);
+	resetOSSLKey();
 }
 
 // Encode into PKCS#8 DER
 ByteString OSSLECPrivateKey::PKCS8Encode()
 {
-	ByteString der;
-	if (eckey == NULL) return der;
-	EVP_PKEY* pkey = EVP_PKEY_new();
-	if (pkey == NULL) return der;
-	if (!EVP_PKEY_set1_EC_KEY(pkey, eckey))
-	{
-		EVP_PKEY_free(pkey);
-		return der;
-	}
-	PKCS8_PRIV_KEY_INFO* p8inf = EVP_PKEY2PKCS8(pkey);
-	EVP_PKEY_free(pkey);
-	if (p8inf == NULL) return der;
-	int len = i2d_PKCS8_PRIV_KEY_INFO(p8inf, NULL);
-	if (len < 0)
-	{
-		PKCS8_PRIV_KEY_INFO_free(p8inf);
-		return der;
-	}
-	der.resize(len);
-	unsigned char* priv = &der[0];
-	int len2 = i2d_PKCS8_PRIV_KEY_INFO(p8inf, &priv);
-	PKCS8_PRIV_KEY_INFO_free(p8inf);
-	if (len2 != len) der.wipe();
-	return der;
+	return OSSL::pkcs8Encode(getOSSLKey());
 }
 
 // Decode from PKCS#8 BER
 bool OSSLECPrivateKey::PKCS8Decode(const ByteString& ber)
 {
-	int len = ber.size();
-	if (len <= 0) return false;
-	const unsigned char* priv = ber.const_byte_str();
-	PKCS8_PRIV_KEY_INFO* p8 = d2i_PKCS8_PRIV_KEY_INFO(NULL, &priv, len);
-	if (p8 == NULL) return false;
-	EVP_PKEY* pkey = EVP_PKCS82PKEY(p8);
-	PKCS8_PRIV_KEY_INFO_free(p8);
+	EVP_PKEY* pkey = OSSL::pkcs8Decode(ber);
 	if (pkey == NULL) return false;
-	EC_KEY* key = EVP_PKEY_get1_EC_KEY(pkey);
+	bool rv = EVP_PKEY_get0_EC_KEY(pkey) != NULL;
+	if (rv) setFromOSSL(pkey);
 	EVP_PKEY_free(pkey);
-	if (key == NULL) return false;
-	setFromOSSL(key);
-	EC_KEY_free(key);
-	return true;
+	return rv;
 }
 
 // Retrieve the OpenSSL representation of the key
-EC_KEY* OSSLECPrivateKey::getOSSLKey()
+EVP_PKEY* OSSLECPrivateKey::getOSSLKey()
 {
+	if (eckey == NULL) createOSSLKey();
+
 	return eckey;
+}
+
+void OSSLECPrivateKey::resetOSSLKey()
+{
+	EVP_PKEY_free(eckey);
+	eckey = NULL;
+}
+
+// Create the OpenSSL representation of the key
+void OSSLECPrivateKey::createOSSLKey()
+{
+	if (eckey != NULL) return;
+
+	EC_KEY* key = EC_KEY_new();
+	EC_GROUP* grp = OSSL::byteString2grp(ec);
+	BIGNUM* pk = OSSL::byteString2bn(d);
+	if (key == NULL || grp == NULL || pk == NULL ||
+	    !EC_KEY_set_group(key, grp) ||
+	    !EC_KEY_set_private_key(key, pk))
+	{
+		ERROR_MSG("Could not create the EC private key object");
+		EC_KEY_free(key);
+		key = NULL;
+	}
+	BN_clear_free(pk);
+	EC_GROUP_free(grp);
+	if (key == NULL) return;
+
+	// For PKCS#8 encoding
+	EC_KEY_set_enc_flags(key, EC_PKEY_NO_PUBKEY);
+
+	// Use the OpenSSL implementation and not any engine
+	OSSL::useBuiltinMethod(key);
+
+	eckey = OSSL::newPKey(key);
+	if (eckey == NULL)
+	{
+		ERROR_MSG("Could not create the EC private key object");
+	}
 }
 #endif

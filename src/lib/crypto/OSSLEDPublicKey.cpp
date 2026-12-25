@@ -35,6 +35,7 @@
 #include "log.h"
 #include "DerUtil.h"
 #include "OSSLEDPublicKey.h"
+#include "OSSLComp.h"
 #include "OSSLUtil.h"
 #include <openssl/x509.h>
 #include <string.h>

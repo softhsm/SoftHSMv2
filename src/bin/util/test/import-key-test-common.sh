@@ -9,6 +9,7 @@
 # Required variables (set by the caller before sourcing this file):
 #   CI_TEST_ENABLED  – value of the algorithm-specific CI gate (e.g. $MLDSA_TEST)
 #   ALGO_NAME        – human-readable algorithm name, e.g. "ML-DSA"
+#   CONFIG_MACRO     – config.h macro set when the algorithm is built in, e.g. "WITH_ML_DSA"
 #   OPENSSL_ALGO     – OpenSSL algorithm identifier, e.g. "ML-DSA-44"
 #   TOKEN_DIR_NAME   – token directory name, e.g. "tokens-mldsa-44"
 
@@ -22,6 +23,11 @@ fi
 
 if is_botan_module ; then
 	echo "This test is not compatible with the Botan2-based SoftHSM2, skipping." >&2
+	exit 77
+fi
+
+if ! build_has "$CONFIG_MACRO" ; then
+	echo "SoftHSM2 is built without $ALGO_NAME support, skipping." >&2
 	exit 77
 fi
 

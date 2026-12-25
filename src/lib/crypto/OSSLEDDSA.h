@@ -77,11 +77,8 @@ public:
 	virtual AsymmetricParameters* newParameters();
 
 private:
-#if OPENSSL_VERSION_NUMBER >= 0x30200000L
-	// Derive the EdDSA instance from the key size and pre-hash flag, and build the params to pass to the digest init
-	// params must hold at least 3 entries; contextData must outlive the init call
-	static bool buildInstanceParams(OSSL_PARAM* params, size_t orderLength, bool preHash, const ByteString& contextData, const char* operation);
-#endif
+	// Start a signature or a verification with the EdDSA variant that the parameters select
+	static bool initDigest(EVP_MD_CTX* ctx, EVP_PKEY* pkey, size_t orderLength, const MechanismParam* mechanismParam, bool sign);
 };
 
 #endif // !_SOFTHSM_V2_OSSLEDDSA_H

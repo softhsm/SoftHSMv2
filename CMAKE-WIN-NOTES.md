@@ -56,7 +56,8 @@ Some options (more can be found in CMakeLists.txt):
 	-DENABLE_SLHDSA=ON              Enable support for SLH-DSA
 	-DENABLE_MLKEM=ON               Enable support for ML-KEM
 	-DWITH_MIGRATE=ON               Build migration tool
-	-DWITH_CRYPTO_BACKEND=          Select crypto backend (openssl|botan)
+	-DWITH_CRYPTO_BACKEND=          Select crypto backend (openssl|openssl-v3|openssl-v1|
+	                                openssl-libressl|openssl-awslc|botan)
 	-DDISABLE_NON_PAGED_MEMORY=ON   Disable non-paged memory for secure storage
 	-DWITH_OBJECTSTORE_BACKEND_DB=ON	Enable sqlite3 data storage
 

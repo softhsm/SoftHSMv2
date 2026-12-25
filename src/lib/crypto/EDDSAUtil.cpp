@@ -56,17 +56,17 @@ static const CK_ULONG maxEddsaContextDataLen = 255;
 		return CKR_MECHANISM_PARAM_INVALID;
 	}
 
-#if (defined(WITH_OPENSSL) && OPENSSL_VERSION_NUMBER < 0x30200000L)
-	if (ckEddsaParams->phFlag != CK_FALSE || ckEddsaParams->ulContextDataLen > 0)
+#ifndef WITH_EDDSA_PREHASH
+	if (ckEddsaParams->phFlag != CK_FALSE)
 	{
-		ERROR_MSG("EDDSA: Pre-hash and context data are not supported in OpenSSL < 3.2");
+		ERROR_MSG("EDDSA: Pre-hash is not supported by the crypto backend");
 		return CKR_MECHANISM_PARAM_INVALID;
 	}
 #endif
-#ifdef WITH_BOTAN
+#ifndef WITH_EDDSA_CONTEXT
 	if (ckEddsaParams->ulContextDataLen > 0)
 	{
-		ERROR_MSG("EDDSA: Context data is not supported in the Botan 2 EDDSA implementation");
+		ERROR_MSG("EDDSA: Context data is not supported by the crypto backend");
 		return CKR_MECHANISM_PARAM_INVALID;
 	}
 #endif

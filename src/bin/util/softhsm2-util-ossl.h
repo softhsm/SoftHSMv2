@@ -37,13 +37,10 @@
 #ifndef _SOFTHSM_V2_SOFTHSM2_UTIL_OSSL_H
 #define _SOFTHSM_V2_SOFTHSM2_UTIL_OSSL_H
 
-#include <openssl/rsa.h>
-#include <openssl/dsa.h>
+#include <openssl/bn.h>
+#include <openssl/evp.h>
 #ifdef WITH_ECC
 #include <openssl/ec.h>
-#endif
-#if defined(WITH_EDDSA) || defined(WITH_ML_DSA) || defined(WITH_ML_KEM)
-#include <openssl/evp.h>
 #endif
 #if defined(WITH_ML_DSA) || defined(WITH_ML_KEM)
 #include <openssl/core_names.h>
@@ -199,20 +196,44 @@ typedef struct mlkem_key_material_t {
 
 EVP_PKEY* crypto_read_file(char* filePath, char* filePIN);
 
+// The numbers of the RSA, DSA and EC keys
+enum key_number_t {
+	KEY_RSA_N,
+	KEY_RSA_E,
+	KEY_RSA_D,
+	KEY_RSA_P,
+	KEY_RSA_Q,
+	KEY_RSA_DMP1,
+	KEY_RSA_DMQ1,
+	KEY_RSA_IQMP,
+	KEY_DSA_P,
+	KEY_DSA_Q,
+	KEY_DSA_G,
+	KEY_DSA_PRIV,
+	KEY_DSA_PUB,
+	KEY_EC_PRIV
+};
+
+// Get the key material with the API of the crypto backend, the caller frees it
+BIGNUM* crypto_get_bn(EVP_PKEY* pkey, key_number_t number);
+#ifdef WITH_ECC
+int crypto_get_ec(EVP_PKEY* pkey, EC_GROUP** group, EC_POINT** point);
+#endif
+
 // RSA
-int crypto_save_rsa(CK_SESSION_HANDLE hSession, char* label, char* objID, size_t objIDLen, int noPublicKey, RSA* rsa);
-rsa_key_material_t* crypto_malloc_rsa(RSA* rsa);
+int crypto_save_rsa(CK_SESSION_HANDLE hSession, char* label, char* objID, size_t objIDLen, int noPublicKey, EVP_PKEY* rsa);
+rsa_key_material_t* crypto_malloc_rsa(EVP_PKEY* rsa);
 void crypto_free_rsa(rsa_key_material_t* keyMat);
 
 // DSA
-int crypto_save_dsa(CK_SESSION_HANDLE hSession, char* label, char* objID, size_t objIDLen, int noPublicKey, DSA* dsa);
-dsa_key_material_t* crypto_malloc_dsa(DSA* dsa);
+int crypto_save_dsa(CK_SESSION_HANDLE hSession, char* label, char* objID, size_t objIDLen, int noPublicKey, EVP_PKEY* dsa);
+dsa_key_material_t* crypto_malloc_dsa(EVP_PKEY* dsa);
 void crypto_free_dsa(dsa_key_material_t* keyMat);
 
 #ifdef WITH_ECC
 // ECDSA
-int crypto_save_ecdsa(CK_SESSION_HANDLE hSession, char* label, char* objID, size_t objIDLen, int noPublicKey, EC_KEY* ecdsa);
-ecdsa_key_material_t* crypto_malloc_ecdsa(EC_KEY* ecdsa);
+int crypto_save_ecdsa(CK_SESSION_HANDLE hSession, char* label, char* objID, size_t objIDLen, int noPublicKey, EVP_PKEY* ecdsa);
+ecdsa_key_material_t* crypto_malloc_ecdsa(EVP_PKEY* ecdsa);
 void crypto_free_ecdsa(ecdsa_key_material_t* keyMat);
 #endif
 

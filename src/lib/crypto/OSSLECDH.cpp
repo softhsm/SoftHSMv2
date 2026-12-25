@@ -39,12 +39,7 @@
 #include "OSSLECKeyPair.h"
 #include "OSSLUtil.h"
 #include <algorithm>
-#include <openssl/ecdh.h>
-#include <openssl/pem.h>
 #include <openssl/err.h>
-#ifdef WITH_FIPS
-#include <openssl/fips.h>
-#endif
 
 // Signing functions
 bool OSSLECDH::signInit(PrivateKey* /*privateKey*/, const AsymMech::Type /*mechanism*/,
@@ -113,61 +108,6 @@ bool OSSLECDH::decrypt(PrivateKey* /*privateKey*/, const ByteString& /*encrypted
 }
 
 // Key factory
-bool OSSLECDH::generateKeyPair(AsymmetricKeyPair** ppKeyPair, AsymmetricParameters* parameters, RNG* /*rng = NULL */)
-{
-	// Check parameters
-	if ((ppKeyPair == NULL) ||
-	    (parameters == NULL))
-	{
-		return false;
-	}
-
-	if (!parameters->areOfType(ECParameters::type))
-	{
-		ERROR_MSG("Invalid parameters supplied for ECDH key generation");
-
-		return false;
-	}
-
-	ECParameters* params = (ECParameters*) parameters;
-
-	// Generate the key-pair
-	EC_KEY* eckey = EC_KEY_new();
-
-	if (eckey == NULL)
-	{
-		ERROR_MSG("Failed to instantiate OpenSSL ECDH object");
-
-		return false;
-	}
-
-	EC_GROUP* grp = OSSL::byteString2grp(params->getEC());
-	EC_KEY_set_group(eckey, grp);
-	EC_GROUP_free(grp);
-
-	if (!EC_KEY_generate_key(eckey))
-	{
-		ERROR_MSG("ECDH key generation failed (0x%08X)", ERR_get_error());
-
-		EC_KEY_free(eckey);
-
-		return false;
-	}
-
-	// Create an asymmetric key-pair object to return
-	OSSLECKeyPair* kp = new OSSLECKeyPair();
-
-	((OSSLECPublicKey*) kp->getPublicKey())->setFromOSSL(eckey);
-	((OSSLECPrivateKey*) kp->getPrivateKey())->setFromOSSL(eckey);
-
-	*ppKeyPair = kp;
-
-	// Release the key
-	EC_KEY_free(eckey);
-
-	return true;
-}
-
 bool OSSLECDH::deriveKey(SymmetricKey **ppSymmetricKey, PublicKey* publicKey, PrivateKey* privateKey)
 {
 	// Check parameters
@@ -179,55 +119,24 @@ bool OSSLECDH::deriveKey(SymmetricKey **ppSymmetricKey, PublicKey* publicKey, Pr
 	}
 
 	// Get keys
-	EC_KEY *pub = ((OSSLECPublicKey *)publicKey)->getOSSLKey();
-	EC_KEY *priv = ((OSSLECPrivateKey *)privateKey)->getOSSLKey();
-	if (pub == NULL || EC_KEY_get0_public_key(pub) == NULL || priv == NULL)
+	EVP_PKEY *pub = ((OSSLECPublicKey *)publicKey)->getOSSLKey();
+	EVP_PKEY *priv = ((OSSLECPrivateKey *)privateKey)->getOSSLKey();
+	if (pub == NULL || priv == NULL)
 	{
 		ERROR_MSG("Failed to get OpenSSL ECDH keys");
 
 		return false;
 	}
 
-	// Use the OpenSSL implementation and not any engine
-#if OPENSSL_VERSION_NUMBER < 0x10100000L || defined(LIBRESSL_VERSION_NUMBER)
-
-#ifdef WITH_FIPS
-	if (FIPS_mode())
-	{
-		ECDH_set_method(pub, FIPS_ecdh_openssl());
-		ECDH_set_method(priv, FIPS_ecdh_openssl());
-	}
-	else
-	{
-		ECDH_set_method(pub, ECDH_OpenSSL());
-		ECDH_set_method(priv, ECDH_OpenSSL());
-	}
-#else
-	ECDH_set_method(pub, ECDH_OpenSSL());
-	ECDH_set_method(priv, ECDH_OpenSSL());
-#endif
-
-#else
-	EC_KEY_set_method(pub, EC_KEY_OpenSSL());
-	EC_KEY_set_method(priv, EC_KEY_OpenSSL());
-#endif
-
-	// Derive the secret
-	ByteString secret, derivedSecret;
-	int size = ((OSSLECPublicKey *)publicKey)->getOrderLength();
-	secret.wipe(size);
-	derivedSecret.wipe(size);
-	int keySize = ECDH_compute_key(&derivedSecret[0], derivedSecret.size(), EC_KEY_get0_public_key(pub), priv, NULL);
-
-	if (keySize <= 0)
+	// Derive the secret, it has the length of the order
+	ByteString secret;
+	size_t size = ((OSSLECPublicKey *)publicKey)->getOrderLength();
+	if (!OSSL::deriveSecret(priv, pub, size, secret))
 	{
 		ERROR_MSG("ECDH key derivation failed (0x%08X)", ERR_get_error());
 
 		return false;
 	}
-
-	// We compensate that OpenSSL removes leading zeros
-	memcpy(&secret[0] + size - keySize, &derivedSecret[0], keySize);
 
 	*ppSymmetricKey = new SymmetricKey(secret.size() * 8);
 	if (*ppSymmetricKey == NULL)

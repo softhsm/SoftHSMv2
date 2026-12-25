@@ -38,6 +38,9 @@
 #include "HashAlgorithm.h"
 #include <openssl/dsa.h>
 
+class OSSLDSAPrivateKey;
+class OSSLDSAPublicKey;
+
 class OSSLDSA : public AsymmetricAlgorithm
 {
 public:
@@ -82,6 +85,10 @@ public:
 
 private:
 	HashAlgorithm* pCurrentHash;
+
+	// Sign the hash and verify its signature
+	bool signHash(OSSLDSAPrivateKey* privateKey, const ByteString& hash, ByteString& signature);
+	bool verifyHash(OSSLDSAPublicKey* publicKey, const ByteString& hash, const ByteString& signature);
 };
 
 #endif // !_SOFTHSM_V2_OSSLDSA_H

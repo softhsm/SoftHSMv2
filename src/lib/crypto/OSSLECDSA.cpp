@@ -37,16 +37,9 @@
 #include "CryptoFactory.h"
 #include "ECParameters.h"
 #include "OSSLECKeyPair.h"
-#include "OSSLComp.h"
 #include "OSSLUtil.h"
 #include <algorithm>
-#include <openssl/ecdsa.h>
-#include <openssl/pem.h>
 #include <openssl/err.h>
-#ifdef WITH_FIPS
-#include <openssl/fips.h>
-#endif
-#include <string.h>
 
 // Constructor
 OSSLECDSA::OSSLECDSA()
@@ -61,6 +54,65 @@ OSSLECDSA::~OSSLECDSA()
 	{
 		delete pCurrentHash;
 	}
+}
+
+// Sign the hash, the signature is the two values padded to the order length
+bool OSSLECDSA::signHash(OSSLECPrivateKey* privateKey, const ByteString& hash, ByteString& signature)
+{
+	// Get the OpenSSL key
+	EVP_PKEY* eckey = privateKey->getOSSLKey();
+
+	if (eckey == NULL)
+	{
+		ERROR_MSG("Could not get the OpenSSL private key");
+
+		return false;
+	}
+
+	// Perform the signature operation
+	size_t len = privateKey->getOrderLength();
+	if (len == 0)
+	{
+		ERROR_MSG("Could not get the order length");
+		return false;
+	}
+
+	if (!OSSL::signHash(eckey, hash, len, signature))
+	{
+		ERROR_MSG("ECDSA sign failed (0x%08X)", ERR_get_error());
+		return false;
+	}
+
+	return true;
+}
+
+// Verify the signature of the hash
+bool OSSLECDSA::verifyHash(OSSLECPublicKey* publicKey, const ByteString& hash, const ByteString& signature)
+{
+	// Get the OpenSSL key
+	EVP_PKEY* eckey = publicKey->getOSSLKey();
+
+	if (eckey == NULL)
+	{
+		ERROR_MSG("Could not get the OpenSSL public key");
+
+		return false;
+	}
+
+	// Perform the verify operation
+	size_t len = publicKey->getOrderLength();
+	if (len == 0)
+	{
+		ERROR_MSG("Could not get the order length");
+		return false;
+	}
+	if (signature.size() != 2 * len)
+	{
+		ERROR_MSG("Invalid buffer length");
+		return false;
+	}
+
+	return OSSL::verifyHash(eckey, hash, signature);
 }
 
 // Signing functions
@@ -116,32 +168,6 @@ bool OSSLECDSA::sign(PrivateKey* privateKey, const ByteString& dataToSign,
 		return false;
 	}
 
-	OSSLECPrivateKey* pk = (OSSLECPrivateKey*) privateKey;
-	EC_KEY* eckey = pk->getOSSLKey();
-
-	if (eckey == NULL)
-	{
-		ERROR_MSG("Could not get the OpenSSL private key");
-
-		return false;
-	}
-
-	// Use the OpenSSL implementation and not any engine
-#if OPENSSL_VERSION_NUMBER < 0x10100000L || defined(LIBRESSL_VERSION_NUMBER)
-
-#ifdef WITH_FIPS
-	if (FIPS_mode())
-		ECDSA_set_method(eckey, FIPS_ecdsa_openssl());
-	else
-		ECDSA_set_method(eckey, ECDSA_OpenSSL());
-#else
-	ECDSA_set_method(eckey, ECDSA_OpenSSL());
-#endif
-
-#else
-	EC_KEY_set_method(eckey, EC_KEY_OpenSSL());
-#endif
-
 	// Pre-hash the data if necessary
 	ByteString prepDataToSign;
 	if (hash == HashAlgo::Unknown) {
@@ -159,30 +185,7 @@ bool OSSLECDSA::sign(PrivateKey* privateKey, const ByteString& dataToSign,
 		delete digest;
 	}
 
-
-	// Perform the signature operation
-	size_t len = pk->getOrderLength();
-	if (len == 0)
-	{
-		ERROR_MSG("Could not get the order length");
-		return false;
-	}
-	signature.resize(2 * len);
-	memset(&signature[0], 0, 2 * len);
-	ECDSA_SIG *sig = ECDSA_do_sign(prepDataToSign.const_byte_str(), prepDataToSign.size(), eckey);
-	if (sig == NULL)
-	{
-		ERROR_MSG("ECDSA sign failed (0x%08X)", ERR_get_error());
-		return false;
-	}
-	// Store the 2 values with padding
-	const BIGNUM* bn_r = NULL;
-	const BIGNUM* bn_s = NULL;
-	ECDSA_SIG_get0(sig, &bn_r, &bn_s);
-	BN_bn2bin(bn_r, &signature[len - BN_num_bytes(bn_r)]);
-	BN_bn2bin(bn_s, &signature[2 * len - BN_num_bytes(bn_s)]);
-	ECDSA_SIG_free(sig);
-	return true;
+	return signHash((OSSLECPrivateKey*) privateKey, prepDataToSign, signature);
 }
 
 bool OSSLECDSA::signInit(PrivateKey* privateKey, const AsymMech::Type mechanism,
@@ -306,59 +309,7 @@ bool OSSLECDSA::signFinal(ByteString& signature)
 		return false;
 	}
 
-	// Get the OpenSSL key
-	EC_KEY* eckey = pk->getOSSLKey();
-
-	if (eckey == NULL)
-	{
-		ERROR_MSG("Could not get the OpenSSL private key");
-
-		return false;
-	}
-
-	// Use the OpenSSL implementation and not any engine
-#if OPENSSL_VERSION_NUMBER < 0x10100000L || defined(LIBRESSL_VERSION_NUMBER)
-
-#ifdef WITH_FIPS
-	if (FIPS_mode())
-		ECDSA_set_method(eckey, FIPS_ecdsa_openssl());
-	else
-		ECDSA_set_method(eckey, ECDSA_OpenSSL());
-#else
-	ECDSA_set_method(eckey, ECDSA_OpenSSL());
-#endif
-
-#else
-	EC_KEY_set_method(eckey, EC_KEY_OpenSSL());
-#endif
-
-	// Perform the signature operation
-	size_t len = pk->getOrderLength();
-	if (len == 0)
-	{
-		ERROR_MSG("Could not get the order length");
-		return false;
-	}
-
-	signature.resize(2 * len);
-	memset(&signature[0], 0, 2 * len);
-
-	ECDSA_SIG* sig = ECDSA_do_sign(hash.const_byte_str(), hash.size(), eckey);
-	if (sig == NULL)
-	{
-		ERROR_MSG("ECDSA sign failed (0x%08X)", ERR_get_error());
-		return false;
-	}
-
-	// Store the 2 values with padding
-	const BIGNUM* bn_r = NULL;
-	const BIGNUM* bn_s = NULL;
-	ECDSA_SIG_get0(sig, &bn_r, &bn_s);
-	BN_bn2bin(bn_r, &signature[len - BN_num_bytes(bn_r)]);
-	BN_bn2bin(bn_s, &signature[2 * len - BN_num_bytes(bn_s)]);
-	ECDSA_SIG_free(sig);
-
-	return true;
+	return signHash(pk, hash, signature);
 }
 
 // Verification functions
@@ -414,63 +365,6 @@ bool OSSLECDSA::verify(PublicKey* publicKey, const ByteString& originalData,
 		return false;
 	}
 
-	OSSLECPublicKey* pk = (OSSLECPublicKey*) publicKey;
-	EC_KEY* eckey = pk->getOSSLKey();
-
-	if (eckey == NULL)
-	{
-		ERROR_MSG("Could not get the OpenSSL public key");
-
-		return false;
-	}
-
-	// Use the OpenSSL implementation and not any engine
-#if OPENSSL_VERSION_NUMBER < 0x10100000L || defined(LIBRESSL_VERSION_NUMBER)
-
-#ifdef WITH_FIPS
-	if (FIPS_mode())
-		ECDSA_set_method(eckey, FIPS_ecdsa_openssl());
-	else
-		ECDSA_set_method(eckey, ECDSA_OpenSSL());
-#else
-	ECDSA_set_method(eckey, ECDSA_OpenSSL());
-#endif
-
-#else
-	EC_KEY_set_method(eckey, EC_KEY_OpenSSL());
-#endif
-
-	// Perform the verify operation
-	size_t len = pk->getOrderLength();
-	if (len == 0)
-	{
-		ERROR_MSG("Could not get the order length");
-		return false;
-	}
-	if (signature.size() != 2 * len)
-	{
-		ERROR_MSG("Invalid buffer length");
-		return false;
-	}
-	ECDSA_SIG* sig = ECDSA_SIG_new();
-	if (sig == NULL)
-	{
-		ERROR_MSG("Could not create an ECDSA_SIG object");
-		return false;
-	}
-	const unsigned char *s = signature.const_byte_str();
-	BIGNUM* bn_r = BN_bin2bn(s, len, NULL);
-	BIGNUM* bn_s = BN_bin2bn(s + len, len, NULL);
-	if (bn_r == NULL || bn_s == NULL ||
-	    !ECDSA_SIG_set0(sig, bn_r, bn_s))
-	{
-		ERROR_MSG("Could not add data to the ECDSA_SIG object");
-		BN_free(bn_r);
-		BN_free(bn_s);
-		ECDSA_SIG_free(sig);
-		return false;
-	}
-
 	// Pre-hash the data if necessary
     ByteString prepDataToSign;
     if (hash == HashAlgo::Unknown) {
@@ -483,24 +377,12 @@ bool OSSLECDSA::verify(PublicKey* publicKey, const ByteString& originalData,
                 || !digest->hashFinal(prepDataToSign))
         {
             delete digest;
-			ECDSA_SIG_free(sig);
             return false;
         }
         delete digest;
     }
 
-	int ret = ECDSA_do_verify(prepDataToSign.const_byte_str(), prepDataToSign.size(), sig, eckey);
-	if (ret != 1)
-	{
-		if (ret < 0)
-			ERROR_MSG("ECDSA verify failed (0x%08X)", ERR_get_error());
-
-		ECDSA_SIG_free(sig);
-		return false;
-	}
-
-	ECDSA_SIG_free(sig);
-	return true;
+	return verifyHash((OSSLECPublicKey*) publicKey, prepDataToSign, signature);
 }
 
 bool OSSLECDSA::verifyInit(PublicKey* publicKey, const AsymMech::Type mechanism,
@@ -624,77 +506,7 @@ bool OSSLECDSA::verifyFinal(const ByteString& signature)
 		return false;
 	}
 
-	// Get the OpenSSL key
-	EC_KEY* eckey = pk->getOSSLKey();
-
-	if (eckey == NULL)
-	{
-		ERROR_MSG("Could not get the OpenSSL public key");
-
-		return false;
-	}
-
-	// Use the OpenSSL implementation and not any engine
-#if OPENSSL_VERSION_NUMBER < 0x10100000L || defined(LIBRESSL_VERSION_NUMBER)
-
-#ifdef WITH_FIPS
-	if (FIPS_mode())
-		ECDSA_set_method(eckey, FIPS_ecdsa_openssl());
-	else
-		ECDSA_set_method(eckey, ECDSA_OpenSSL());
-#else
-	ECDSA_set_method(eckey, ECDSA_OpenSSL());
-#endif
-
-#else
-	EC_KEY_set_method(eckey, EC_KEY_OpenSSL());
-#endif
-
-	// Perform the verify operation
-	size_t len = pk->getOrderLength();
-	if (len == 0)
-	{
-		ERROR_MSG("Could not get the order length");
-		return false;
-	}
-	if (signature.size() != 2 * len)
-	{
-		ERROR_MSG("Invalid buffer length");
-		return false;
-	}
-
-	ECDSA_SIG* sig = ECDSA_SIG_new();
-	if (sig == NULL)
-	{
-		ERROR_MSG("Could not create an ECDSA_SIG object");
-		return false;
-	}
-
-	const unsigned char *s = signature.const_byte_str();
-	BIGNUM* bn_r = BN_bin2bn(s, len, NULL);
-	BIGNUM* bn_s = BN_bin2bn(s + len, len, NULL);
-	if (bn_r == NULL || bn_s == NULL ||
-	    !ECDSA_SIG_set0(sig, bn_r, bn_s))
-	{
-		ERROR_MSG("Could not add data to the ECDSA_SIG object");
-		BN_free(bn_r);
-		BN_free(bn_s);
-		ECDSA_SIG_free(sig);
-		return false;
-	}
-
-	int ret = ECDSA_do_verify(hash.const_byte_str(), hash.size(), sig, eckey);
-	if (ret != 1)
-	{
-		if (ret < 0)
-			ERROR_MSG("ECDSA verify failed (0x%08X)", ERR_get_error());
-
-		ECDSA_SIG_free(sig);
-		return false;
-	}
-
-	ECDSA_SIG_free(sig);
-	return true;
+	return verifyHash(pk, hash, signature);
 }
 
 // Encryption functions
@@ -716,60 +528,6 @@ bool OSSLECDSA::decrypt(PrivateKey* /*privateKey*/, const ByteString& /*encrypte
 }
 
 // Key factory
-bool OSSLECDSA::generateKeyPair(AsymmetricKeyPair** ppKeyPair, AsymmetricParameters* parameters, RNG* /*rng = NULL */)
-{
-	// Check parameters
-	if ((ppKeyPair == NULL) ||
-	    (parameters == NULL))
-	{
-		return false;
-	}
-
-	if (!parameters->areOfType(ECParameters::type))
-	{
-		ERROR_MSG("Invalid parameters supplied for ECDSA key generation");
-
-		return false;
-	}
-
-	ECParameters* params = (ECParameters*) parameters;
-
-	// Generate the key-pair
-	EC_KEY* eckey = EC_KEY_new();
-	if (eckey == NULL)
-	{
-		ERROR_MSG("Failed to instantiate OpenSSL ECDSA object");
-
-		return false;
-	}
-
-	EC_GROUP* grp = OSSL::byteString2grp(params->getEC());
-	EC_KEY_set_group(eckey, grp);
-	EC_GROUP_free(grp);
-
-	if (!EC_KEY_generate_key(eckey))
-	{
-		ERROR_MSG("ECDSA key generation failed (0x%08X)", ERR_get_error());
-
-		EC_KEY_free(eckey);
-
-		return false;
-	}
-
-	// Create an asymmetric key-pair object to return
-	OSSLECKeyPair* kp = new OSSLECKeyPair();
-
-	((OSSLECPublicKey*) kp->getPublicKey())->setFromOSSL(eckey);
-	((OSSLECPrivateKey*) kp->getPrivateKey())->setFromOSSL(eckey);
-
-	*ppKeyPair = kp;
-
-	// Release the key
-	EC_KEY_free(eckey);
-
-	return true;
-}
-
 unsigned long OSSLECDSA::getMinKeySize()
 {
 	// Smallest EC group is secp112r1

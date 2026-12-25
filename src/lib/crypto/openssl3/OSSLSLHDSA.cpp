@@ -18,7 +18,6 @@
 #include "SLHDSAParameters.h"
 #include "SLHDSAMechanismParam.h"
 #include "OSSLSLHDSAKeyPair.h"
-#include "OSSLComp.h"
 #include "OSSLUtil.h"
 #include <algorithm>
 #include <openssl/core_names.h>

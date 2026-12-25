@@ -41,12 +41,7 @@
 #include "MacAlgorithm.h"
 #include "RNG.h"
 #include <memory>
-#include <openssl/conf.h>
-#if !defined(WITHOUT_OPENSSL_ENGINES) && !defined(OPENSSL_NO_ENGINE)
-#define WITH_ENGINES 1
-#include <openssl/engine.h>
-#endif
-
+#include <openssl/evp.h>
 
 class OSSLCryptoFactory : public CryptoFactory
 {
@@ -56,11 +51,6 @@ public:
 
 	// This will destroy the one-and-only instance.
 	static void reset();
-
-#ifdef WITH_FIPS
-	// Return the FIPS 140-2 selftest status
-	virtual bool getFipsSelfTestStatus() const;
-#endif
 
 	// Create a concrete instance of a symmetric algorithm
 	virtual SymmetricAlgorithm* getSymmetricAlgorithm(SymAlgo::Type algorithm);
@@ -100,27 +90,12 @@ private:
 	static std::auto_ptr<OSSLCryptoFactory>* instance;
 #endif
 
-#if OPENSSL_VERSION_NUMBER < 0x10100000L || defined(LIBRESSL_VERSION_NUMBER)
-	bool setLockingCallback;
-#endif
-
-#ifdef WITH_FIPS
-	// The FIPS 140-2 selftest status
-	static bool FipsSelfTestStatus;
-#endif
-
 	// The one-and-only RNG instance
 	RNG* rng;
 
-#ifdef WITH_ENGINES
-	// And RDRAND engine to use with it
-	ENGINE *rdrand_engine;
-
-#ifdef WITH_GOST
-	// The GOST engine
-	ENGINE *eg;
-#endif
-#endif
+	// Set up and release what is specific to the crypto backend
+	void initBackend();
+	void cleanupBackend();
 };
 
 #endif // !_SOFTHSM_V2_OSSLCRYPTOFACTORY_H

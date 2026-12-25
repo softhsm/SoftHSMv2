@@ -151,6 +151,15 @@
 /* Compile with EDDSA support */
 #cmakedefine WITH_EDDSA @WITH_EDDSA@
 
+/* Compile with Ed448 and X448 support */
+#cmakedefine WITH_ED448 @WITH_ED448@
+
+/* Compile with EDDSA pre-hash support */
+#cmakedefine WITH_EDDSA_PREHASH @WITH_EDDSA_PREHASH@
+
+/* Compile with EDDSA context data support */
+#cmakedefine WITH_EDDSA_CONTEXT @WITH_EDDSA_CONTEXT@
+
 /* Compile with ML-DSA support */
 #cmakedefine WITH_ML_DSA @WITH_ML_DSA@
 
@@ -163,14 +172,20 @@
 /* Compile with SHA3 support */
 #cmakedefine WITH_SHA3 @WITH_SHA3@
 
-/* Compile with FIPS 140-2 mode */
-#cmakedefine WITH_FIPS @WITH_FIPS@
-
 /* Compile with GOST support */
 #cmakedefine WITH_GOST @WITH_GOST@
 
 /* Compile with OpenSSL support */
 #cmakedefine WITH_OPENSSL @WITH_OPENSSL@
+
+/* The implementation of the openssl crypto backend */
+#cmakedefine WITH_OPENSSL_BACKEND "@WITH_OPENSSL_BACKEND@"
+
+/* Compile with the openssl-awslc crypto backend */
+#cmakedefine WITH_AWSLC @WITH_AWSLC@
+
+/* openssl-v1 is made of the API that OpenSSL 3.0 deprecates */
+#cmakedefine OPENSSL_SUPPRESS_DEPRECATED @OPENSSL_SUPPRESS_DEPRECATED@
 
 /* Compile with raw RSA PKCS PSS */
 #cmakedefine WITH_RAW_PSS @WITH_RAW_PSS@

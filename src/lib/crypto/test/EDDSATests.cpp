@@ -47,29 +47,28 @@
 #include "DerUtil.h"
 #ifdef WITH_OPENSSL
 #include "OSSLEDPublicKey.h"
-#include <openssl/opensslv.h>
 #endif
 #ifdef WITH_BOTAN
 #include "BotanEDPublicKey.h"
 #endif
 
-// Contexts and pre-hashing need OpenSSL 3.2 or later; Botan 2.X has no context support at all
-#if defined(WITH_OPENSSL) && OPENSSL_VERSION_NUMBER < 0x30200000L
-	#define EDDSA_HAVE_CONTEXT	0
-	#define EDDSA_HAVE_PREHASH	0
-#elif defined(WITH_BOTAN)
-	#define EDDSA_HAVE_CONTEXT	0
-	#define EDDSA_HAVE_PREHASH	1
-#else
+// What the crypto backend supports
+#ifdef WITH_EDDSA_CONTEXT
 	#define EDDSA_HAVE_CONTEXT	1
-	#define EDDSA_HAVE_PREHASH	1
+#else
+	#define EDDSA_HAVE_CONTEXT	0
 #endif
 
-// Botan 2.X only supports Ed25519
-#ifdef WITH_BOTAN
-	#define EDDSA_HAVE_ED448	0
+#ifdef WITH_EDDSA_PREHASH
+	#define EDDSA_HAVE_PREHASH	1
 #else
+	#define EDDSA_HAVE_PREHASH	0
+#endif
+
+#ifdef WITH_ED448
 	#define EDDSA_HAVE_ED448	1
+#else
+	#define EDDSA_HAVE_ED448	0
 #endif
 
 // Curve identifiers used by the test vectors below
@@ -81,7 +80,7 @@ CPPUNIT_TEST_SUITE_REGISTRATION(EDDSATests);
 static const std::vector<ByteString> montCurves = {
 	// x25519 [RFC 7748] per PKCS#11 3.0
 	ByteString("130a63757276653235353139"),
-#ifndef WITH_BOTAN
+#ifdef WITH_ED448
 	// x448 [RFC 7748] per PKCS#11 3.0
 	ByteString("13086375727665343438"),
 #endif
@@ -90,7 +89,7 @@ static const std::vector<ByteString> montCurves = {
 static const std::vector<ByteString> montCompatCurves = {
 	// x25519 [RFC 8410] -- non-standard !
 	ByteString("06032b656e"),
-#ifndef WITH_BOTAN
+#ifdef WITH_ED448
 	// x448 [RFC 8410] -- non-standard !
 	ByteString("06032b656f"),
 #endif
@@ -99,7 +98,7 @@ static const std::vector<ByteString> montCompatCurves = {
 static const std::vector<ByteString> edCurves = {
 	// ed25519 [RFC 8032] per PKCS#11 3.0
 	ByteString("130c656477617264733235353139"),
-#ifndef WITH_BOTAN
+#ifdef WITH_ED448
 	// ed448 [RFC 8032] per PKCS#11 3.0
 	ByteString("130a65647761726473343438"),
 #endif
@@ -108,7 +107,7 @@ static const std::vector<ByteString> edCurves = {
 static const std::vector<ByteString> edCompatCurves = {
 	// ed25519 [RFC 8410] -- non-standard !
 	ByteString("06032b6570"),
-#ifndef WITH_BOTAN
+#ifdef WITH_ED448
 	// ed448 [RFC 8410] -- non-standard !
 	ByteString("06032b6571"),
 #endif
@@ -395,7 +394,7 @@ void EDDSATests::testSignVerifyKnownVectorEd25519()
 
 void EDDSATests::testSignVerifyKnownVectorEd448()
 {
-#ifndef WITH_BOTAN
+#ifdef WITH_ED448
 	// Test vectors from RFC 8032
 
 	EDPublicKey* pubKey1 = (EDPublicKey*) eddsa->newPublicKey();
@@ -739,7 +738,7 @@ void EDDSATests::testDeriveKnownVectorX25519()
 
 void EDDSATests::testDeriveKnownVectorX448()
 {
-#ifndef WITH_BOTAN
+#ifdef WITH_ED448
 	// Test vectors from RFC 7748
 
 	EDPublicKey* pubKeya = (EDPublicKey*) eddsa->newPublicKey();

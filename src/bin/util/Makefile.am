@@ -27,8 +27,12 @@ softhsm2_util_LDADD =	@CRYPTO_LIBS@ \
 
 # Compile with support of OpenSSL
 if WITH_OPENSSL
-softhsm2_util_SOURCES +=	softhsm2-util-ossl.cpp \
-				../../lib/crypto/OSSLComp.cpp
+softhsm2_util_SOURCES +=	softhsm2-util-ossl.cpp
+if WITH_OPENSSL_CLASSIC
+softhsm2_util_SOURCES +=	softhsm2-util-ossl-classic.cpp
+else
+softhsm2_util_SOURCES +=	softhsm2-util-ossl-provider.cpp
+endif
 endif
 
 # Compile with support of Botan

@@ -365,14 +365,12 @@ static CK_RV checkKeyLength(CK_KEY_TYPE keyType, size_t byteLen)
 	switch (keyType) {
 		case CKK_GENERIC_SECRET:
 			break;
-#ifndef WITH_FIPS
 		case CKK_DES:
 			if (byteLen != 8) {
 				INFO_MSG("CKA_VALUE_LEN must be 8");
 				return CKR_TEMPLATE_INCOMPLETE;
 			}
 			break;
-#endif
 		case CKK_DES2:
 			if (byteLen != 16) {
 				INFO_MSG("CKA_VALUE_LEN must be 16");
@@ -638,15 +636,6 @@ CK_RV SoftHSM::C_Initialize(CK_VOID_PTR pInitArgs)
 		return CKR_GENERAL_ERROR;
 	}
 
-#ifdef WITH_FIPS
-	// Check the FIPS status
-	if (!CryptoFactory::i()->getFipsSelfTestStatus())
-	{
-		ERROR_MSG("The FIPS self test failed");
-		return CKR_FIPS_SELF_TEST_FAILED;
-	}
-#endif
-
 	// (Re)load the configuration
 	if (!Configuration::i()->reload(SimpleConfigLoader::i()))
 	{
@@ -755,11 +744,7 @@ CK_RV SoftHSM::C_GetInfo(CK_INFO_PTR pInfo)
 	memcpy(pInfo->manufacturerID, "SoftHSM", 7);
 	pInfo->flags = 0;
 	memset(pInfo->libraryDescription, ' ', 32);
-#ifdef WITH_FIPS
-	memcpy(pInfo->libraryDescription, "Implementation of PKCS11+FIPS", 29);
-#else
 	memcpy(pInfo->libraryDescription, "Implementation of PKCS11", 24);
-#endif
 	pInfo->libraryVersion.major = VERSION_MAJOR;
 	pInfo->libraryVersion.minor = VERSION_MINOR;
 
@@ -821,9 +806,7 @@ CK_RV SoftHSM::C_GetTokenInfo(CK_SLOT_ID slotID, CK_TOKEN_INFO_PTR pInfo)
 /** Populate the names and identifiers used to filter mechanisms by token policy. */
 void SoftHSM::prepareSupportedMechanisms(std::map<std::string, CK_MECHANISM_TYPE> &t)
 {
-#ifndef WITH_FIPS
 	t["CKM_MD5"]			= CKM_MD5;
-#endif
 	t["CKM_SHA_1"]			= CKM_SHA_1;
 	t["CKM_SHA224"]			= CKM_SHA224;
 	t["CKM_SHA256"]			= CKM_SHA256;
@@ -835,9 +818,7 @@ void SoftHSM::prepareSupportedMechanisms(std::map<std::string, CK_MECHANISM_TYPE
 	t["CKM_SHA3_384"]		= CKM_SHA3_384;
 	t["CKM_SHA3_512"]		= CKM_SHA3_512;
 #endif
-#ifndef WITH_FIPS
 	t["CKM_MD5_HMAC"]		= CKM_MD5_HMAC;
-#endif
 	t["CKM_SHA_1_HMAC"]		= CKM_SHA_1_HMAC;
 	t["CKM_SHA224_HMAC"]		= CKM_SHA224_HMAC;
 	t["CKM_SHA256_HMAC"]		= CKM_SHA256_HMAC;
@@ -852,12 +833,12 @@ void SoftHSM::prepareSupportedMechanisms(std::map<std::string, CK_MECHANISM_TYPE
 	t["CKM_RSA_PKCS_KEY_PAIR_GEN"]	= CKM_RSA_PKCS_KEY_PAIR_GEN;
 	t["CKM_RSA_PKCS"]		= CKM_RSA_PKCS;
 	t["CKM_RSA_X_509"]		= CKM_RSA_X_509;
-#ifndef WITH_FIPS
 	t["CKM_MD5_RSA_PKCS"]		= CKM_MD5_RSA_PKCS;
-#endif
 	t["CKM_SHA1_RSA_PKCS"]		= CKM_SHA1_RSA_PKCS;
 	t["CKM_RSA_PKCS_OAEP"]		= CKM_RSA_PKCS_OAEP;
+#ifdef HAVE_AES_KEY_WRAP_PAD
 	t["CKM_RSA_AES_KEY_WRAP"]	= CKM_RSA_AES_KEY_WRAP;
+#endif
 	t["CKM_SHA224_RSA_PKCS"]	= CKM_SHA224_RSA_PKCS;
 	t["CKM_SHA256_RSA_PKCS"]	= CKM_SHA256_RSA_PKCS;
 	t["CKM_SHA384_RSA_PKCS"]	= CKM_SHA384_RSA_PKCS;
@@ -883,18 +864,14 @@ void SoftHSM::prepareSupportedMechanisms(std::map<std::string, CK_MECHANISM_TYPE
 	t["CKM_SHA3_512_RSA_PKCS_PSS"]	= CKM_SHA3_512_RSA_PKCS_PSS;
 #endif
 	t["CKM_GENERIC_SECRET_KEY_GEN"]	= CKM_GENERIC_SECRET_KEY_GEN;
-#ifndef WITH_FIPS
 	t["CKM_DES_KEY_GEN"]		= CKM_DES_KEY_GEN;
-#endif
 	t["CKM_DES2_KEY_GEN"]		= CKM_DES2_KEY_GEN;
 	t["CKM_DES3_KEY_GEN"]		= CKM_DES3_KEY_GEN;
-#ifndef WITH_FIPS
 	t["CKM_DES_ECB"]		= CKM_DES_ECB;
 	t["CKM_DES_CBC"]		= CKM_DES_CBC;
 	t["CKM_DES_CBC_PAD"]		= CKM_DES_CBC_PAD;
 	t["CKM_DES_ECB_ENCRYPT_DATA"]	= CKM_DES_ECB_ENCRYPT_DATA;
 	t["CKM_DES_CBC_ENCRYPT_DATA"]	= CKM_DES_CBC_ENCRYPT_DATA;
-#endif
 	t["CKM_DES3_ECB"]		= CKM_DES3_ECB;
 	t["CKM_DES3_CBC"]		= CKM_DES3_CBC;
 	t["CKM_DES3_CBC_PAD"]		= CKM_DES3_CBC_PAD;
@@ -1224,9 +1201,7 @@ CK_RV SoftHSM::C_GetMechanismInfo(CK_SLOT_ID slotID, CK_MECHANISM_TYPE type, CK_
 	pInfo->flags = 0;	// initialize flags
 	switch (type)
 	{
-#ifndef WITH_FIPS
 		case CKM_MD5:
-#endif
 		case CKM_SHA_1:
 		case CKM_SHA224:
 		case CKM_SHA256:
@@ -1243,13 +1218,11 @@ CK_RV SoftHSM::C_GetMechanismInfo(CK_SLOT_ID slotID, CK_MECHANISM_TYPE type, CK_
 			pInfo->ulMaxKeySize = 0;
 			pInfo->flags = CKF_DIGEST;
 			break;
-#ifndef WITH_FIPS
 		case CKM_MD5_HMAC:
 			pInfo->ulMinKeySize = 16;
 			pInfo->ulMaxKeySize = 512;
 			pInfo->flags = CKF_SIGN | CKF_VERIFY;
 			break;
-#endif
 		case CKM_SHA_1_HMAC:
 			pInfo->ulMinKeySize = 20;
 			pInfo->ulMaxKeySize = 512;
@@ -1312,9 +1285,7 @@ CK_RV SoftHSM::C_GetMechanismInfo(CK_SLOT_ID slotID, CK_MECHANISM_TYPE type, CK_
 			pInfo->ulMaxKeySize = rsaMaxSize;
 			pInfo->flags = CKF_SIGN | CKF_VERIFY | CKF_ENCRYPT | CKF_DECRYPT;
 			break;
-#ifndef WITH_FIPS
 		case CKM_MD5_RSA_PKCS:
-#endif
 		case CKM_SHA1_RSA_PKCS:
 		case CKM_SHA224_RSA_PKCS:
 		case CKM_SHA256_RSA_PKCS:
@@ -1354,9 +1325,7 @@ CK_RV SoftHSM::C_GetMechanismInfo(CK_SLOT_ID slotID, CK_MECHANISM_TYPE type, CK_
 			pInfo->ulMaxKeySize = 0x8000000;
 			pInfo->flags = CKF_GENERATE;
 			break;
-#ifndef WITH_FIPS
 		case CKM_DES_KEY_GEN:
-#endif
 		case CKM_DES2_KEY_GEN:
 		case CKM_DES3_KEY_GEN:
 			// Key size is not in use
@@ -1364,20 +1333,16 @@ CK_RV SoftHSM::C_GetMechanismInfo(CK_SLOT_ID slotID, CK_MECHANISM_TYPE type, CK_
 			pInfo->ulMaxKeySize = 0;
 			pInfo->flags = CKF_GENERATE;
 			break;
-#ifndef WITH_FIPS
 		case CKM_DES_CBC_PAD:
 			/* FALLTHROUGH */
-#endif
 		case CKM_DES3_CBC_PAD:
 			pInfo->flags = CKF_WRAP | CKF_UNWRAP;
 			/* FALLTHROUGH */
-#ifndef WITH_FIPS
 			/* FALLTHROUGH - extra needed due to gcc issue. */
 		case CKM_DES_ECB:
 			/* FALLTHROUGH */
 		case CKM_DES_CBC:
 			/* FALLTHROUGH */
-#endif
 		case CKM_DES3_CBC:
 			pInfo->flags |= CKF_WRAP;
 			/* FALLTHROUGH */
@@ -1433,17 +1398,15 @@ CK_RV SoftHSM::C_GetMechanismInfo(CK_SLOT_ID slotID, CK_MECHANISM_TYPE type, CK_
 			pInfo->ulMaxKeySize = 0x80000000;
 			pInfo->flags = CKF_WRAP | CKF_UNWRAP;
 			break;
-#endif
 		case CKM_RSA_AES_KEY_WRAP:
 			pInfo->ulMinKeySize = rsaMinSize;
 			pInfo->ulMaxKeySize = rsaMaxSize;
 			pInfo->flags = CKF_WRAP | CKF_UNWRAP;
 			break;
+#endif
 
-#ifndef WITH_FIPS
 		case CKM_DES_ECB_ENCRYPT_DATA:
 		case CKM_DES_CBC_ENCRYPT_DATA:
-#endif
 		case CKM_DES3_ECB_ENCRYPT_DATA:
 		case CKM_DES3_CBC_ENCRYPT_DATA:
 		case CKM_AES_ECB_ENCRYPT_DATA:
@@ -2553,7 +2516,6 @@ CK_RV SoftHSM::SymEncryptInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMech
 	size_t tagBytes = 0;
 	size_t dataLen = 0;
 	switch(pMechanism->mechanism) {
-#ifndef WITH_FIPS
 		case CKM_DES_ECB:
 			if (keyType != CKK_DES)
 				return CKR_KEY_TYPE_INCONSISTENT;
@@ -2592,7 +2554,6 @@ CK_RV SoftHSM::SymEncryptInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMech
 			memcpy(&iv[0], pMechanism->pParameter, pMechanism->ulParameterLen);
 			bb = 7;
 			break;
-#endif
 		case CKM_DES3_ECB:
 			if (keyType != CKK_DES2 && keyType != CKK_DES3)
 				return CKR_KEY_TYPE_INCONSISTENT;
@@ -3439,7 +3400,6 @@ CK_RV SoftHSM::SymDecryptInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMech
 	size_t tagBytes = 0;
 	size_t dataLen = 0;
 	switch(pMechanism->mechanism) {
-#ifndef WITH_FIPS
 		case CKM_DES_ECB:
 			if (keyType != CKK_DES)
 				return CKR_KEY_TYPE_INCONSISTENT;
@@ -3478,7 +3438,6 @@ CK_RV SoftHSM::SymDecryptInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMech
 			memcpy(&iv[0], pMechanism->pParameter, pMechanism->ulParameterLen);
 			bb = 7;
 			break;
-#endif
 		case CKM_DES3_ECB:
 			if (keyType != CKK_DES2 && keyType != CKK_DES3)
 				return CKR_KEY_TYPE_INCONSISTENT;
@@ -4286,11 +4245,9 @@ CK_RV SoftHSM::C_DigestInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechan
 	// Get the mechanism
 	HashAlgo::Type algo = HashAlgo::Unknown;
 	switch(pMechanism->mechanism) {
-#ifndef WITH_FIPS
 		case CKM_MD5:
 			algo = HashAlgo::MD5;
 			break;
-#endif
 		case CKM_SHA_1:
 			algo = HashAlgo::SHA1;
 			break;
@@ -4651,14 +4608,12 @@ CK_RV SoftHSM::MacSignInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechani
 	size_t bb = 8;
 	size_t minSize = 0;
 	switch(pMechanism->mechanism) {
-#ifndef WITH_FIPS
 		case CKM_MD5_HMAC:
 			if (keyType != CKK_GENERIC_SECRET && keyType != CKK_MD5_HMAC)
 				return CKR_KEY_TYPE_INCONSISTENT;
 			minSize = 16;
 			algo = MacAlgo::HMAC_MD5;
 			break;
-#endif
 		case CKM_SHA_1_HMAC:
 			if (keyType != CKK_GENERIC_SECRET && keyType != CKK_SHA_1_HMAC)
 				return CKR_KEY_TYPE_INCONSISTENT;
@@ -4864,13 +4819,11 @@ CK_RV SoftHSM::AsymSignInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechan
 			bAllowMultiPartOp = false;
 			isRSA = true;
 			break;
-#ifndef WITH_FIPS
 		case CKM_MD5_RSA_PKCS:
 			mechanism = AsymMech::RSA_MD5_PKCS;
 			bAllowMultiPartOp = true;
 			isRSA = true;
 			break;
-#endif
 		case CKM_SHA1_RSA_PKCS:
 			mechanism = AsymMech::RSA_SHA1_PKCS;
 			bAllowMultiPartOp = true;
@@ -6093,14 +6046,12 @@ CK_RV SoftHSM::MacVerifyInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMecha
 	size_t bb = 8;
 	size_t minSize = 0;
 	switch(pMechanism->mechanism) {
-#ifndef WITH_FIPS
 		case CKM_MD5_HMAC:
 			if (keyType != CKK_GENERIC_SECRET && keyType != CKK_MD5_HMAC)
 				return CKR_KEY_TYPE_INCONSISTENT;
 			minSize = 16;
 			algo = MacAlgo::HMAC_MD5;
 			break;
-#endif
 		case CKM_SHA_1_HMAC:
 			if (keyType != CKK_GENERIC_SECRET && keyType != CKK_SHA_1_HMAC)
 				return CKR_KEY_TYPE_INCONSISTENT;
@@ -6306,13 +6257,11 @@ CK_RV SoftHSM::AsymVerifyInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMech
 			bAllowMultiPartOp = false;
 			isRSA = true;
 			break;
-#ifndef WITH_FIPS
 		case CKM_MD5_RSA_PKCS:
 			mechanism = AsymMech::RSA_MD5_PKCS;
 			bAllowMultiPartOp = true;
 			isRSA = true;
 			break;
-#endif
 		case CKM_SHA1_RSA_PKCS:
 			mechanism = AsymMech::RSA_SHA1_PKCS;
 			bAllowMultiPartOp = true;
@@ -7445,12 +7394,10 @@ CK_RV SoftHSM::C_GenerateKey(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMecha
 			objClass = CKO_DOMAIN_PARAMETERS;
 			keyType = CKK_DH;
 			break;
-#ifndef WITH_FIPS
 		case CKM_DES_KEY_GEN:
 			objClass = CKO_SECRET_KEY;
 			keyType = CKK_DES;
 			break;
-#endif
 		case CKM_DES2_KEY_GEN:
 			objClass = CKO_SECRET_KEY;
 			keyType = CKK_DES2;
@@ -8262,11 +8209,13 @@ CK_RV SoftHSM::C_WrapKey
 			if (rv != CKR_OK)
 				return rv;
 			break;
+#ifdef HAVE_AES_KEY_WRAP_PAD
 		case CKM_RSA_AES_KEY_WRAP:
 			rv = MechParamCheckRSAAESKEYWRAP(pMechanism);
 			if (rv != CKR_OK)
 				return rv;
 			break;
+#endif
 		case CKM_AES_CBC:
 	        case CKM_AES_CBC_PAD:
 			if (pMechanism->pParameter == NULL_PTR ||
@@ -8981,11 +8930,13 @@ CK_RV SoftHSM::C_UnwrapKey
 			if (rv != CKR_OK)
 				return rv;
 			break;
+#ifdef HAVE_AES_KEY_WRAP_PAD
 		case CKM_RSA_AES_KEY_WRAP:
 			rv = MechParamCheckRSAAESKEYWRAP(pMechanism);
 			if (rv != CKR_OK)
 				return rv;
 			break;
+#endif
 
 	        case CKM_AES_CBC:
 	        case CKM_AES_CBC_PAD:
@@ -9342,10 +9293,8 @@ CK_RV SoftHSM::C_DeriveKey
 #if defined(WITH_ECC) || defined(WITH_EDDSA)
 		case CKM_ECDH1_DERIVE:
 #endif
-#ifndef WITH_FIPS
 		case CKM_DES_ECB_ENCRYPT_DATA:
 		case CKM_DES_CBC_ENCRYPT_DATA:
-#endif
 		case CKM_DES3_ECB_ENCRYPT_DATA:
 		case CKM_DES3_CBC_ENCRYPT_DATA:
 		case CKM_AES_ECB_ENCRYPT_DATA:
@@ -13671,7 +13620,6 @@ CK_RV SoftHSM::deriveDH
 				return CKR_TEMPLATE_INCOMPLETE;
 			}
 			break;
-#ifndef WITH_FIPS
 		case CKK_DES:
 			if (byteLen != 0)
 			{
@@ -13680,7 +13628,6 @@ CK_RV SoftHSM::deriveDH
 			}
 			byteLen = 8;
 			break;
-#endif
 		case CKK_DES2:
 			if (byteLen != 0)
 			{
@@ -14003,7 +13950,6 @@ CK_RV SoftHSM::deriveECDH
 	{
 		case CKK_GENERIC_SECRET:
 			break;
-#ifndef WITH_FIPS
 		case CKK_DES:
 			if (byteLen != 0 && byteLen != 8)
 			{
@@ -14012,7 +13958,6 @@ CK_RV SoftHSM::deriveECDH
 			}
 			byteLen = 8;
 			break;
-#endif
 		case CKK_DES2:
 			if (byteLen != 0 && byteLen != 16)
 			{
@@ -14357,7 +14302,6 @@ CK_RV SoftHSM::deriveEDDSA
 	{
 		case CKK_GENERIC_SECRET:
 			break;
-#ifndef WITH_FIPS
 		case CKK_DES:
 			if (byteLen != 0 && byteLen != 8)
 			{
@@ -14366,7 +14310,6 @@ CK_RV SoftHSM::deriveEDDSA
 			}
 			byteLen = 8;
 			break;
-#endif
 		case CKK_DES2:
 			if (byteLen != 0 && byteLen != 16)
 			{
@@ -14844,7 +14787,6 @@ CK_RV SoftHSM::deriveSymmetric
 					return CKR_TEMPLATE_INCOMPLETE;
 				}
 				break;
-#ifndef WITH_FIPS
 			case CKK_DES:
 				if (byteLen != 0) {
 					INFO_MSG("CKA_VALUE_LEN must not be set");
@@ -14852,7 +14794,6 @@ CK_RV SoftHSM::deriveSymmetric
 				}
 				byteLen = 8;
 				break;
-#endif
 			case CKK_DES2:
 				if (byteLen != 0) {
 					INFO_MSG("CKA_VALUE_LEN must not be set");
@@ -14885,7 +14826,6 @@ CK_RV SoftHSM::deriveSymmetric
 	ByteString iv;
 	size_t bb = 8;
 	switch(pMechanism->mechanism) {
-#ifndef WITH_FIPS
 		case CKM_DES_ECB_ENCRYPT_DATA:
 			algo = SymAlgo::DES;
 			mode = SymMode::ECB;
@@ -14900,7 +14840,6 @@ CK_RV SoftHSM::deriveSymmetric
 			       &(CK_DES_CBC_ENCRYPT_DATA_PARAMS_PTR(pMechanism->pParameter)->iv[0]),
 			       8);
 			break;
-#endif
 		case CKM_DES3_ECB_ENCRYPT_DATA:
 			algo = SymAlgo::DES3;
 			mode = SymMode::ECB;

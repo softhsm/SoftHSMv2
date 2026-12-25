@@ -415,9 +415,12 @@ bool OSSLEVPSymmetricAlgorithm::decryptInit(const SymmetricKey* key, const SymMo
 			// default 12-byte IV length and only the start of the IV is used
 			// (OpenSSL 3 limits the GCM IV to 128 bytes).
 			rv = EVP_CIPHER_CTX_ctrl(pCurCTX, EVP_CTRL_AEAD_SET_IVLEN, iv.size(), NULL);
-			// CCM needs the tag length before the key
+			// CCM needs the tag length before the key, LibreSSL only takes it with a tag
 			if (rv > 0 && mode == SymMode::CCM)
-				rv = EVP_CIPHER_CTX_ctrl(pCurCTX, EVP_CTRL_AEAD_SET_TAG, tagBytes, NULL);
+			{
+				unsigned char noTag[16] = { 0 };
+				rv = tagBytes <= sizeof(noTag) && EVP_CIPHER_CTX_ctrl(pCurCTX, EVP_CTRL_AEAD_SET_TAG, tagBytes, noTag) > 0;
+			}
 			if (rv > 0)
 				rv = EVP_DecryptInit_ex(pCurCTX, NULL, NULL, (unsigned char*) currentKey->getKeyBits().const_byte_str(), iv.byte_str());
 			else
@@ -563,6 +566,14 @@ bool OSSLEVPSymmetricAlgorithm::decryptFinal(ByteString& data)
 		}
 
 		data.resize(outLen);
+	}
+
+	// CCM checks the tag in the update, its final fails in LibreSSL before 4.2
+	if (mode == SymMode::CCM)
+	{
+		clean();
+
+		return true;
 	}
 
 	// Prepare the output block

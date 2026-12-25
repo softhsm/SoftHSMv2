@@ -543,9 +543,7 @@ void SignVerifyTests::testRsaSignVerify()
 
 	signVerifySingle(CKM_RSA_PKCS, hSessionRO, hPuk,hPrk);
 	signVerifySingle(CKM_RSA_X_509, hSessionRO, hPuk,hPrk);
-#ifndef WITH_FIPS
 	signVerifyMulti(CKM_MD5_RSA_PKCS, hSessionRO, hPuk,hPrk);
-#endif
 	signVerifyMulti(CKM_SHA1_RSA_PKCS, hSessionRO, hPuk,hPrk);
 	signVerifyMulti(CKM_SHA224_RSA_PKCS, hSessionRO, hPuk,hPrk);
 	signVerifyMulti(CKM_SHA256_RSA_PKCS, hSessionRO, hPuk,hPrk);
@@ -590,9 +588,7 @@ void SignVerifyTests::testRsaSignVerify()
 
 	signVerifySingle(CKM_RSA_PKCS, hSessionRW, hPuk,hPrk);
 	signVerifySingle(CKM_RSA_X_509, hSessionRW, hPuk,hPrk);
-#ifndef WITH_FIPS
 	signVerifyMulti(CKM_MD5_RSA_PKCS, hSessionRW, hPuk,hPrk);
-#endif
 	signVerifyMulti(CKM_SHA1_RSA_PKCS, hSessionRW, hPuk,hPrk);
 	signVerifyMulti(CKM_SHA224_RSA_PKCS, hSessionRW, hPuk,hPrk);
 	signVerifyMulti(CKM_SHA256_RSA_PKCS, hSessionRW, hPuk,hPrk);
@@ -622,9 +618,7 @@ void SignVerifyTests::testRsaSignVerify()
 
 	signVerifySingle(CKM_RSA_PKCS, hSessionRW, hPuk,hPrk);
 	signVerifySingle(CKM_RSA_X_509, hSessionRW, hPuk,hPrk);
-#ifndef WITH_FIPS
 	signVerifyMulti(CKM_MD5_RSA_PKCS, hSessionRW, hPuk,hPrk);
-#endif
 	signVerifyMulti(CKM_SHA1_RSA_PKCS, hSessionRW, hPuk,hPrk);
 	signVerifyMulti(CKM_SHA224_RSA_PKCS, hSessionRW, hPuk,hPrk);
 	signVerifyMulti(CKM_SHA256_RSA_PKCS, hSessionRW, hPuk,hPrk);
@@ -654,9 +648,7 @@ void SignVerifyTests::testRsaSignVerify()
 
 	signVerifySingle(CKM_RSA_PKCS, hSessionRW, hPuk,hPrk);
 	signVerifySingle(CKM_RSA_X_509, hSessionRW, hPuk,hPrk);
-#ifndef WITH_FIPS
 	signVerifyMulti(CKM_MD5_RSA_PKCS, hSessionRW, hPuk,hPrk);
-#endif
 	signVerifyMulti(CKM_SHA1_RSA_PKCS, hSessionRW, hPuk,hPrk);
 	signVerifyMulti(CKM_SHA224_RSA_PKCS, hSessionRW, hPuk,hPrk);
 	signVerifyMulti(CKM_SHA256_RSA_PKCS, hSessionRW, hPuk,hPrk);
@@ -1047,7 +1039,7 @@ void SignVerifyTests::testEcSignVerify()
 #ifdef WITH_EDDSA
 void SignVerifyTests::testEdSignVerify(const char* curve)
 {
-#ifdef WITH_BOTAN
+#ifndef WITH_ED448
 	if (strcmp(curve, "Ed448") == 0)
 		return;
 #endif
@@ -1105,14 +1097,10 @@ void SignVerifyTests::testEdSignVerify(const char* curve)
 
 void SignVerifyTests::testEdSignVerifyWithContext(const char* curve)
 {
+#ifdef WITH_EDDSA_CONTEXT
 	bool contextSupported = true;
-
-#ifdef WITH_BOTAN
-	// Botan 2.X has no context support
-	contextSupported = false;
-#endif
-#if defined(WITH_OPENSSL) && OPENSSL_VERSION_NUMBER < 0x30200000L
-	contextSupported = false;
+#else
+	bool contextSupported = false;
 #endif
 
 	if (!contextSupported)
@@ -1206,16 +1194,15 @@ void SignVerifyTests::testEdSignVerifyWithContext(const char* curve)
 
 void SignVerifyTests::testEdSignVerifyWithContextPreHashed(const char* curve)
 {
-#ifdef WITH_BOTAN
-	// Botan 2.X does not support Ed448 curve, so we skip this test for now.
+#ifndef WITH_ED448
 	if (strcmp(curve, "Ed448") == 0)
 	{
-		fprintf(stdout, "Botan 2.X does not support Ed448. Skipping testEdSignVerifyWithContextPreHashed for Ed448.\n");
+		fprintf(stdout, "Ed448 is not supported. Skipping testEdSignVerifyWithContextPreHashed for Ed448.\n");
 		return;
 	}
 #endif
-#if defined(WITH_OPENSSL) && OPENSSL_VERSION_NUMBER < 0x30200000L
-	fprintf(stdout, "OpenSSL 3.2.0 or later is required for EDDSA with context support. Skipping testEdSignVerifyWithContextPreHashed.\n");
+#ifndef WITH_EDDSA_PREHASH
+	fprintf(stdout, "EdDSA pre-hash is not supported. Skipping testEdSignVerifyWithContextPreHashed.\n");
 	return;
 #endif
 
@@ -1322,18 +1309,20 @@ void SignVerifyTests::signVerifyMismatchedParams(CK_BYTE_PTR data, size_t dataSi
 // A signature made with one set of EdDSA parameters must not verify under another
 void SignVerifyTests::testEdSignVerifyMismatchedParams(const char* curve)
 {
-	bool contextSupported = true;
-	bool preHashSupported = true;
-
-#ifdef WITH_BOTAN
-	// Botan 2.X has no context support and only pre-hashes Ed25519
-	contextSupported = false;
+#ifndef WITH_ED448
 	if (strcmp(curve, "Ed448") == 0)
-		preHashSupported = false;
+		return;
 #endif
-#if defined(WITH_OPENSSL) && OPENSSL_VERSION_NUMBER < 0x30200000L
-	contextSupported = false;
-	preHashSupported = false;
+
+#ifdef WITH_EDDSA_CONTEXT
+	bool contextSupported = true;
+#else
+	bool contextSupported = false;
+#endif
+#ifdef WITH_EDDSA_PREHASH
+	bool preHashSupported = true;
+#else
+	bool preHashSupported = false;
 #endif
 
 	if (!contextSupported && !preHashSupported)
@@ -2070,11 +2059,9 @@ void SignVerifyTests::testMacSignVerify()
 
 	// Public Session keys
 	CK_OBJECT_HANDLE hKey = CK_INVALID_HANDLE;
-#ifndef WITH_FIPS
 	rv = generateKey(hSessionRW,CKK_MD5_HMAC,IN_SESSION,IS_PUBLIC,hKey);
 	CPPUNIT_ASSERT(rv == CKR_OK);
 	macSignVerify(CKM_MD5_HMAC, hSessionRO, hKey);
-#endif
 
 	rv = generateKey(hSessionRW,CKK_SHA_1_HMAC,IN_SESSION,IS_PUBLIC,hKey);
 	CPPUNIT_ASSERT(rv == CKR_OK);
@@ -2133,11 +2120,9 @@ void SignVerifyTests::testMacSignVerify()
 	macSignVerify(CKM_AES_CMAC, hSessionRO, hKey);
 
 	// Private Session Keys
-#ifndef WITH_FIPS
 	rv = generateKey(hSessionRW,CKK_MD5_HMAC,IN_SESSION,IS_PRIVATE,hKey);
 	CPPUNIT_ASSERT(rv == CKR_OK);
 	macSignVerify(CKM_MD5_HMAC, hSessionRW, hKey);
-#endif
 
 	rv = generateKey(hSessionRW,CKK_SHA_1_HMAC,IN_SESSION,IS_PRIVATE,hKey);
 	CPPUNIT_ASSERT(rv == CKR_OK);
@@ -2178,11 +2163,9 @@ void SignVerifyTests::testMacSignVerify()
 	macSignVerify(CKM_AES_CMAC, hSessionRO, hKey);
 
 	// Public Token Keys
-#ifndef WITH_FIPS
 	rv = generateKey(hSessionRW,CKK_MD5_HMAC,ON_TOKEN,IS_PUBLIC,hKey);
 	CPPUNIT_ASSERT(rv == CKR_OK);
 	macSignVerify(CKM_MD5_HMAC, hSessionRW, hKey);
-#endif
 
 	rv = generateKey(hSessionRW,CKK_SHA_1_HMAC,ON_TOKEN,IS_PUBLIC,hKey);
 	CPPUNIT_ASSERT(rv == CKR_OK);
@@ -2223,11 +2206,9 @@ void SignVerifyTests::testMacSignVerify()
 	macSignVerify(CKM_AES_CMAC, hSessionRO, hKey);
 
 	// Private Token Keys
-#ifndef WITH_FIPS
 	rv = generateKey(hSessionRW,CKK_MD5_HMAC,ON_TOKEN,IS_PRIVATE,hKey);
 	CPPUNIT_ASSERT(rv == CKR_OK);
 	macSignVerify(CKM_MD5_HMAC, hSessionRW, hKey);
-#endif
 
 	rv = generateKey(hSessionRW,CKK_SHA_1_HMAC,ON_TOKEN,IS_PRIVATE,hKey);
 	CPPUNIT_ASSERT(rv == CKR_OK);

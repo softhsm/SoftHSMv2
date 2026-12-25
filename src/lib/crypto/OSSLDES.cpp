@@ -32,6 +32,7 @@
 
 #include "config.h"
 #include "OSSLDES.h"
+#include "OSSLComp.h"
 #include <algorithm>
 #include "odd.h"
 
@@ -55,9 +56,7 @@ const EVP_CIPHER* OSSLDES::getCipher() const
 
 	// Check currentKey bit length; 3DES only supports 56-bit, 112-bit or 168-bit keys 
 	if (
-#ifndef WITH_FIPS
 	    (currentKey->getBitLen() != 56) &&
-#endif
 	    (currentKey->getBitLen() != 112) &&
             (currentKey->getBitLen() != 168))
 	{

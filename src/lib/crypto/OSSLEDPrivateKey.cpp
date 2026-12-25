@@ -34,6 +34,7 @@
 #ifdef WITH_EDDSA
 #include "log.h"
 #include "OSSLEDPrivateKey.h"
+#include "OSSLComp.h"
 #include "OSSLUtil.h"
 #include <openssl/x509.h>
 

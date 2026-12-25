@@ -65,8 +65,6 @@ CPPUNIT_TEST_SUITE_REGISTRATION(SymmetricAlgorithmTests);
 // with keys wrapped under another PKCS#11 token
 
 
-#ifndef WITH_FIPS
-
 WrappedMaterial rsa2048underdes56
 {
 	"RSA2048 wrapped under DES56 using CKM_DES_CBC_PAD",
@@ -259,8 +257,6 @@ WrappedMaterial rsa2048underdes112
 		},
 	},
 };
-
-#endif // WITH_FIPS
 
 WrappedMaterial rsa2048underdes168
 {
@@ -659,10 +655,8 @@ std::vector<WrappedMaterial> aesCBCWrappedKeys {
 };
 
 std::vector<WrappedMaterial> desCBCWrappedKeys {
-#ifndef WITH_FIPS
 	rsa2048underdes56,
 	rsa2048underdes112,
-#endif
 	rsa2048underdes168,
 };
 
@@ -773,7 +767,6 @@ CK_RV SymmetricAlgorithmTests::importKey(CK_SESSION_HANDLE hSession, CK_BBOOL bT
 }
 
 
-#ifndef WITH_FIPS
 CK_RV SymmetricAlgorithmTests::generateDesKey(CK_SESSION_HANDLE hSession, CK_BBOOL bToken, CK_BBOOL bPrivate, CK_OBJECT_HANDLE &hKey)
 {
 	CK_MECHANISM mechanism = { CKM_DES_KEY_GEN, NULL_PTR, 0 };
@@ -809,7 +802,6 @@ CK_RV SymmetricAlgorithmTests::generateDes2Key(CK_SESSION_HANDLE hSession, CK_BB
 			     keyAttribs, sizeof(keyAttribs)/sizeof(CK_ATTRIBUTE),
 			     &hKey) );
 }
-#endif
 
 CK_RV SymmetricAlgorithmTests::generateDes3Key(CK_SESSION_HANDLE hSession, CK_BBOOL bToken, CK_BBOOL bPrivate, CK_OBJECT_HANDLE &hKey)
 {
@@ -1232,7 +1224,6 @@ void SymmetricAlgorithmTests::aesWrapUnwrapGeneric(CK_MECHANISM_TYPE mechanismTy
 	CPPUNIT_ASSERT(rv == CKR_OK);
 }
 
-#ifndef WITH_FIPS
 // A Triple DES key has no CKA_VALUE_LEN: unwrapping one recovers its value and leaves the
 // attribute absent (issue #628)
 void SymmetricAlgorithmTests::aesWrapUnwrapDes3(CK_MECHANISM_TYPE mechanismType, CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hKey)
@@ -1296,7 +1287,6 @@ void SymmetricAlgorithmTests::aesWrapUnwrapDes3(CK_MECHANISM_TYPE mechanismType,
 	rv = CRYPTOKI_F_PTR( C_DestroyObject(hSession, hNew) );
 	CPPUNIT_ASSERT(rv == CKR_OK);
 }
-#endif
 
 void SymmetricAlgorithmTests::aesWrapUnwrapChaCha20(CK_MECHANISM_TYPE mechanismType, CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hKey)
 {
@@ -1727,7 +1717,7 @@ void SymmetricAlgorithmTests::aesWrapUnwrapED(CK_MECHANISM_TYPE mechanismType, C
 
 	std::map<std::string, EDCurveParam > curves {
 		{ "ED25519", {0x06, 0x03, 0x2b, 0x65, 0x70} }
-#ifndef WITH_BOTAN
+#ifdef WITH_ED448
 		, { "ED448", {0x06, 0x03, 0x2b, 0x65, 0x71} }
 #endif
 	};
@@ -2830,9 +2820,7 @@ void SymmetricAlgorithmTests::testAesWrapUnwrap()
 	aesWrapUnwrapGeneric(CKM_AES_KEY_WRAP, hSession, hKey);
 	aesWrapUnwrapGeneric(CKM_AES_CBC_PAD, hSession, hKey);
 	aesWrapUnwrapGeneric(CKM_AES_CBC, hSession, hKey);
-#ifndef WITH_FIPS
 	aesWrapUnwrapDes3(CKM_AES_KEY_WRAP, hSession, hKey);
-#endif
 	aesWrapUnwrapNonModifiableGeneric(CKM_AES_KEY_WRAP, hSession, hKey);
 	aesWrapUnwrapChaCha20(CKM_AES_KEY_WRAP, hSession, hKey);
     aesWrapUnwrapNonModifiableGeneric(CKM_AES_CBC_PAD, hSession, hKey);
@@ -2896,7 +2884,6 @@ void SymmetricAlgorithmTests::testDesEncryptDecrypt()
 	// without padding the message size must be a multiple of the block size.
 	const int blockSize(0x8);
 
-#ifndef WITH_FIPS
 	CK_OBJECT_HANDLE hKey = CK_INVALID_HANDLE;
 
 	// Generate all combinations of session/token keys.
@@ -2924,7 +2911,6 @@ void SymmetricAlgorithmTests::testDesEncryptDecrypt()
 	encryptDecrypt({CKM_DES3_CBC,NULL_PTR,0},blockSize,hSessionRO,hKey2,blockSize*NR_OF_BLOCKS_IN_TEST+1, false);
 	encryptDecrypt({CKM_DES3_ECB,NULL_PTR,0},blockSize,hSessionRO,hKey2,blockSize*NR_OF_BLOCKS_IN_TEST);
 	encryptDecrypt({CKM_DES3_ECB,NULL_PTR,0},blockSize,hSessionRO,hKey2,blockSize*NR_OF_BLOCKS_IN_TEST+1, false);
-#endif
 
 	CK_OBJECT_HANDLE hKey3 = CK_INVALID_HANDLE;
 
@@ -2965,19 +2951,15 @@ void SymmetricAlgorithmTests::testDesWrapUnwrap()
 
 	std::array<CK_OBJECT_HANDLE,3> hKey { CK_INVALID_HANDLE, CK_INVALID_HANDLE, CK_INVALID_HANDLE };
 
-#ifndef WITH_FIPS
 	rv = generateDesKey(hSession,IN_SESSION,IS_PUBLIC,hKey[0]);
 	CPPUNIT_ASSERT(rv == CKR_OK);
 	rv = generateDes2Key(hSession,IN_SESSION,IS_PUBLIC,hKey[1]);
 	CPPUNIT_ASSERT(rv == CKR_OK);
-#endif
 	rv = generateDes3Key(hSession,IN_SESSION,IS_PUBLIC,hKey[2]);
 	CPPUNIT_ASSERT(rv == CKR_OK);
 
-#ifndef WITH_FIPS
 	desWrapUnwrapRsa(CKM_DES_CBC_PAD, hSession, hKey[0]);
 	desWrapUnwrapRsa(CKM_DES3_CBC_PAD, hSession, hKey[1]);
-#endif
 	desWrapUnwrapRsa(CKM_DES3_CBC_PAD, hSession, hKey[2]);
 
 	for ( auto &wrapped : desCBCWrappedKeys )

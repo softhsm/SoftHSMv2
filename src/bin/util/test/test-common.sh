@@ -20,6 +20,8 @@
 #   softhsm2_tool    – runs softhsm2-util with --module $P11MODULE
 #   is_botan_module  – succeeds when the module is built with Botan
 #   is_eddsa_module  – succeeds when the module has OpenSSL EDDSA support
+#   build_has        – succeeds when config.h of the build defines the macro,
+#                      to the value when one is given
 #   setup_tokendir   – creates $TOKEN_DIR from $TOKEN_DIR_NAME and writes
 #                      softhsm2.conf, exported as SOFTHSM2_CONF
 #   clean_tokendir   – removes $TOKEN_DIR
@@ -81,6 +83,15 @@ is_botan_module() {
 
 is_eddsa_module() {
 	test "$(strings "$P11MODULE" | grep -c "OpenSSL EDDSA Private Key")" -gt 0
+}
+
+# Usage: build_has MACRO [VALUE]
+build_has() {
+	if test ! -r "$top_builddir/config.h" ; then
+		echo "error: cannot read $top_builddir/config.h" >&2
+		exit 1
+	fi
+	grep -Eq "^#define $1${2:+ $2}([[:space:]]|\$)" "$top_builddir/config.h"
 }
 
 CWD=$(pwd)
