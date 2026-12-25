@@ -3436,11 +3436,12 @@ void SignVerifyTests::testSLHDSAParameterSets()
 		&mechanism, &publicTemplate, 0, &privateTemplate, 0, &publicKey, &privateKey)));
 	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_PARAMETER_SET_NOT_SUPPORTED), CRYPTOKI_F_PTR(C_GenerateKeyPair(session,
 		&mechanism, &publicTemplate, 1, &privateTemplate, 0, &publicKey, &privateKey)));
-	publicParameter = privateParameter = CKP_SLH_DSA_SHA2_128F;
-	// The parameter set must not be specified in the private key template.
+	publicParameter = CKP_SLH_DSA_SHA2_128F;
+	privateParameter = CKP_SLH_DSA_SHAKE_128F;
+	// The private key template can neither provide the parameter set nor change it.
 	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_TEMPLATE_INCOMPLETE), CRYPTOKI_F_PTR(C_GenerateKeyPair(session,
 		&mechanism, &publicTemplate, 0, &privateTemplate, 1, &publicKey, &privateKey)));
-	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_ATTRIBUTE_READ_ONLY), CRYPTOKI_F_PTR(C_GenerateKeyPair(session,
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_TEMPLATE_INCONSISTENT), CRYPTOKI_F_PTR(C_GenerateKeyPair(session,
 		&mechanism, &publicTemplate, 1, &privateTemplate, 1, &publicKey, &privateKey)));
 	// Conflicting values in one template are rejected, identical ones are not.
 	CK_ULONG otherParameter = CKP_SLH_DSA_SHAKE_128F;

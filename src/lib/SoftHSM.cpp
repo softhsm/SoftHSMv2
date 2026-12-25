@@ -12544,6 +12544,25 @@ static CK_RV getTemplateParameterSet(CK_ATTRIBUTE_PTR pTemplate, CK_ULONG ulCoun
 	return CKR_OK;
 }
 
+// Some applications repeat CKA_PARAMETER_SET in the private key template
+static CK_RV checkPrivateTemplateParameterSet(CK_ATTRIBUTE_PTR pTemplate, CK_ULONG ulCount, CK_ULONG paramSet)
+{
+	CK_ULONG privateParamSet = 0;
+	bool found = false;
+	CK_RV rv = getTemplateParameterSet(pTemplate, ulCount, privateParamSet, found);
+	if (rv != CKR_OK)
+		return rv;
+	if (!found)
+		return CKR_OK;
+	if (privateParamSet != paramSet)
+	{
+		INFO_MSG("CKA_PARAMETER_SET differs between the public and the private key template");
+		return CKR_TEMPLATE_INCONSISTENT;
+	}
+	DEBUG_MSG("Ignoring CKA_PARAMETER_SET in the private key template");
+	return CKR_OK;
+}
+
 // Store a generated ML-DSA, ML-KEM or SLH-DSA key pair
 CK_RV SoftHSM::storePQCKeyPair
 (CK_SESSION_HANDLE hSession,
@@ -12664,6 +12683,9 @@ CK_RV SoftHSM::storePQCKeyPair
 				case CKA_TOKEN:
 				case CKA_PRIVATE:
 				case CKA_KEY_TYPE:
+					continue;
+				case CKA_PARAMETER_SET:
+					// Already checked against the public key template
 					continue;
 				default:
 					if (privateKeyAttribsCount >= maxAttribs)
@@ -12798,6 +12820,10 @@ CK_RV SoftHSM::generateMLDSA
 		return CKR_PARAMETER_SET_NOT_SUPPORTED;
 	}
 
+	rv = checkPrivateTemplateParameterSet(pPrivateKeyTemplate, ulPrivateKeyAttributeCount, paramSet);
+	if (rv != CKR_OK)
+		return rv;
+
 	// Set the parameters
 	MLDSAParameters p;
 	p.setParameterSet(paramSet);
@@ -12877,6 +12903,10 @@ CK_RV SoftHSM::generateMLKEM
 		INFO_MSG("Wrong parameterSet: %lu", (unsigned long)paramSet);
 		return CKR_PARAMETER_SET_NOT_SUPPORTED;
 	}
+
+	rv = checkPrivateTemplateParameterSet(pPrivateKeyTemplate, ulPrivateKeyAttributeCount, paramSet);
+	if (rv != CKR_OK)
+		return rv;
 
 	// Set the parameters
 	MLKEMParameters p;
@@ -16525,6 +16555,10 @@ CK_RV SoftHSM::generateSLHDSA
 		INFO_MSG("Unsupported parameter set: %lu", (unsigned long)paramSet);
 		return CKR_PARAMETER_SET_NOT_SUPPORTED;
 	}
+
+	rv = checkPrivateTemplateParameterSet(pPrivateKeyTemplate, ulPrivateKeyAttributeCount, paramSet);
+	if (rv != CKR_OK)
+		return rv;
 
 	// Set the parameters
 	SLHDSAParameters p;
