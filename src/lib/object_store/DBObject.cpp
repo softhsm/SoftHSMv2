@@ -1428,24 +1428,32 @@ bool DBObject::startTransaction(Access access)
 		return false;
 	}
 
-	_transaction = new std::map<CK_ATTRIBUTE_TYPE,OSAttribute*>;
-	if (_transaction == NULL)
-	{
-		ERROR_MSG("Not enough memory to start transaction.");
+	if (!_connection->lockTransaction())
 		return false;
-	}
 
 	if (_connection->inTransaction())
 	{
+		_connection->unlockTransaction();
 		ERROR_MSG("Transaction in database is already active.");
 		return false;
 	}
 
-	// Ask the connection to start the transaction.
-	if (access == ReadWrite)
-		return _connection->beginTransactionRW();
-	else
-		return _connection->beginTransactionRO();
+	_transaction = new std::map<CK_ATTRIBUTE_TYPE,OSAttribute*>;
+	if (_transaction == NULL)
+	{
+		_connection->unlockTransaction();
+		ERROR_MSG("Not enough memory to start transaction.");
+		return false;
+	}
+
+	bool started = access == ReadWrite ? _connection->beginTransactionRW() : _connection->beginTransactionRO();
+	if (!started)
+	{
+		delete _transaction;
+		_transaction = NULL;
+		_connection->unlockTransaction();
+	}
+	return started;
 }
 
 // Commit an attribute transaction
@@ -1467,6 +1475,10 @@ bool DBObject::commitTransaction()
 
 	if (!_connection->commitTransaction())
 	{
+		_connection->rollbackTransaction();
+		delete _transaction;
+		_transaction = NULL;
+		_connection->unlockTransaction();
 		return false;
 	}
 
@@ -1486,6 +1498,7 @@ bool DBObject::commitTransaction()
 	}
 	delete _transaction;
 	_transaction = NULL;
+	_connection->unlockTransaction();
 	return true;
 }
 
@@ -1511,7 +1524,9 @@ bool DBObject::abortTransaction()
 		_transaction = NULL;
 	}
 
-	return _connection->rollbackTransaction();
+	bool done = _connection->rollbackTransaction();
+	_connection->unlockTransaction();
+	return done;
 }
 
 // Destroy the object; WARNING: pointers to the object become invalid after this call

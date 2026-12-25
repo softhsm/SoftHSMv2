@@ -47,6 +47,9 @@ class test_a_dbtoken : public CppUnit::TestFixture
 	CPPUNIT_TEST(should_allow_object_enumeration);
 	CPPUNIT_TEST(should_fail_to_open_nonexistant_tokens);
 	CPPUNIT_TEST(support_create_delete_objects);
+#ifndef _WIN32
+	CPPUNIT_TEST(support_concurrent_object_reads);
+#endif
 	CPPUNIT_TEST(support_clearing_a_token);
 	CPPUNIT_TEST_SUITE_END();
 
@@ -62,6 +65,9 @@ public:
 	void should_allow_object_enumeration();
 	void should_fail_to_open_nonexistant_tokens();
 	void support_create_delete_objects();
+#ifndef _WIN32
+	void support_concurrent_object_reads();
+#endif
 	void support_clearing_a_token();
 
 protected:

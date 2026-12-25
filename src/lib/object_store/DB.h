@@ -38,6 +38,7 @@
 #include <string>
 #include <sqlite3.h>
 #include <time.h>
+#include "MutexFactory.h"
 
 namespace DB {
 
@@ -164,6 +165,8 @@ public:
 	long long lastInsertRowId();
 
 	bool inTransaction();
+	bool lockTransaction();
+	void unlockTransaction();
 	bool beginTransactionRO();
 	bool endTransactionRO();
 	bool beginTransactionRW();
@@ -177,6 +180,7 @@ private:
 	std::string _dbpath;
 	sqlite3 *_db;
 	int _umask;
+	Mutex *_transactionMutex;
 
 	Connection(const std::string &dbdir, const std::string &dbname, int umask);
 

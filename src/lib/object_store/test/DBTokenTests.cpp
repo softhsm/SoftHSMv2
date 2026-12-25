@@ -42,12 +42,44 @@
 #include "DB.h"
 
 #include <cstdio>
+#ifndef _WIN32
+#include <pthread.h>
+#include <unistd.h>
+#endif
 
 #ifndef HAVE_SQLITE3_H
 #error expected sqlite3 to be available
 #endif
 
 CPPUNIT_TEST_SUITE_REGISTRATION(test_a_dbtoken);
+
+#ifndef _WIN32
+struct DBTokenReadThread
+{
+	OSObject *object;
+	pthread_barrier_t *barrier;
+	bool failed;
+};
+
+static void *read_dbtoken_object(void *data)
+{
+	DBTokenReadThread *thread = static_cast<DBTokenReadThread *>(data);
+	for (unsigned int i = 0; i < 5; ++i)
+	{
+		pthread_barrier_wait(thread->barrier);
+		if (!thread->object->startTransaction(OSObject::ReadOnly))
+		{
+			thread->failed = true;
+			continue;
+		}
+		// Keep the transaction open, so that the threads overlap
+		usleep(1000);
+		if (!thread->object->attributeExists(CKA_ID)) thread->failed = true;
+		if (!thread->object->commitTransaction()) thread->failed = true;
+	}
+	return NULL;
+}
+#endif
 
 static int dummy_print(const char *, va_list )
 {
@@ -456,6 +488,41 @@ void test_a_dbtoken::support_create_delete_objects()
 	// Release the test token
 	delete testToken;
 }
+
+#ifndef _WIN32
+void test_a_dbtoken::support_concurrent_object_reads()
+{
+	ByteString label = "40414243";
+	ByteString serial = "0102030405060708";
+	DBToken token("testdir", "concurrentReadToken", DEFAULT_UMASK, label, serial);
+	CPPUNIT_ASSERT(token.isValid());
+
+	const unsigned int threadCount = 8;
+	pthread_t threads[threadCount];
+	DBTokenReadThread reads[threadCount];
+	pthread_barrier_t barrier;
+	CPPUNIT_ASSERT_EQUAL(0, pthread_barrier_init(&barrier, NULL, threadCount));
+	for (unsigned int i = 0; i < threadCount; ++i)
+	{
+		reads[i].object = token.createObject();
+		CPPUNIT_ASSERT(reads[i].object != NULL);
+		OSAttribute id(ByteString("AABBCCDD"));
+		CPPUNIT_ASSERT(reads[i].object->startTransaction(OSObject::ReadWrite));
+		CPPUNIT_ASSERT(reads[i].object->setAttribute(CKA_ID, id));
+		CPPUNIT_ASSERT(reads[i].object->commitTransaction());
+		reads[i].barrier = &barrier;
+		reads[i].failed = false;
+	}
+
+	for (unsigned int i = 0; i < threadCount; ++i)
+		CPPUNIT_ASSERT_EQUAL(0, pthread_create(&threads[i], NULL, read_dbtoken_object, &reads[i]));
+	for (unsigned int i = 0; i < threadCount; ++i)
+		CPPUNIT_ASSERT_EQUAL(0, pthread_join(threads[i], NULL));
+	for (unsigned int i = 0; i < threadCount; ++i)
+		CPPUNIT_ASSERT(!reads[i].failed);
+	CPPUNIT_ASSERT_EQUAL(0, pthread_barrier_destroy(&barrier));
+}
+#endif
 
 void test_a_dbtoken::support_clearing_a_token()
 {

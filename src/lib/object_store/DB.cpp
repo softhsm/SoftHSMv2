@@ -736,12 +736,14 @@ DB::Connection::Connection(const std::string &dbdir, const std::string &dbname, 
 	, _dbpath(dbdir + OS_PATHSEP + dbname)
 	, _db(NULL)
 	, _umask(umask)
+	, _transactionMutex(MutexFactory::i()->getMutex())
 {
 }
 
 DB::Connection::~Connection()
 {
 	close();
+	MutexFactory::i()->recycleMutex(_transactionMutex);
 }
 
 const std::string &DB::Connection::dbdir()
@@ -907,6 +909,17 @@ bool DB::Connection::inTransaction()
 	if(_db)
 		return sqlite3_get_autocommit(_db)==0;
 	return 0;
+}
+
+bool DB::Connection::lockTransaction()
+{
+	return _transactionMutex != NULL && _transactionMutex->lock();
+}
+
+void DB::Connection::unlockTransaction()
+{
+	if (_transactionMutex)
+		_transactionMutex->unlock();
 }
 
 bool DB::Connection::beginTransactionRO()
