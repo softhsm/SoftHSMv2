@@ -14087,7 +14087,15 @@ CK_RV SoftHSM::deriveECDH
 	// Derive the secret
 	SymmetricKey* secret = NULL;
 	CK_RV rv = CKR_OK;
-	if (!ecdh->deriveKey(&secret, publicKey, privateKey))
+	bool derived = ecdh->deriveKey(&secret, publicKey, privateKey);
+	if (!derived && ((ECPublicKey*)publicKey)->getQ() == publicData)
+	{
+		// The public data was taken as DER and refused, but a raw point can start
+		// with the same octets as a DER header. Try it as a raw point as well.
+		((ECPublicKey*)publicKey)->setQ(DERUTIL::raw2Octet(publicData));
+		derived = ecdh->deriveKey(&secret, publicKey, privateKey);
+	}
+	if (!derived)
 		rv = CKR_GENERAL_ERROR;
 	ecdh->recyclePrivateKey(privateKey);
 	ecdh->recyclePublicKey(publicKey);

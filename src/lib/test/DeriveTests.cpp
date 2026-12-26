@@ -100,6 +100,7 @@ CK_RV DeriveTests::generateEcKeyPair(const char* curve, CK_SESSION_HANDLE hSessi
 	CK_BYTE oidP256[] = { 0x06, 0x08, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x03, 0x01, 0x07 };
 	CK_BYTE oidP384[] = { 0x06, 0x05, 0x2B, 0x81, 0x04, 0x00, 0x22 };
 	CK_BYTE oidP521[] = { 0x06, 0x05, 0x2B, 0x81, 0x04, 0x00, 0x23 };
+	CK_BYTE oidP224[] = { 0x06, 0x05, 0x2B, 0x81, 0x04, 0x00, 0x21 };
 	CK_BBOOL bTrue = CK_TRUE;
 	CK_ATTRIBUTE pukAttribs[] = {
 		{ CKA_EC_PARAMS, NULL, 0 },
@@ -130,6 +131,11 @@ CK_RV DeriveTests::generateEcKeyPair(const char* curve, CK_SESSION_HANDLE hSessi
 	{
 		pukAttribs[0].pValue = oidP521;
 		pukAttribs[0].ulValueLen = sizeof(oidP521);
+	}
+	else if (strcmp(curve, "P-224") == 0)
+	{
+		pukAttribs[0].pValue = oidP224;
+		pukAttribs[0].ulValueLen = sizeof(oidP224);
 	}
 	else
 	{
@@ -567,6 +573,78 @@ void DeriveTests::testEcdsaDerive()
 	ecdhDerive(hSessionRW,hPuk1,hPrk2,hKey1,true);
 	ecdhDerive(hSessionRW,hPuk2,hPrk1,hKey2,false);
 	CPPUNIT_ASSERT(compareSecret(hSessionRW,hKey1,hKey2));
+}
+
+void DeriveTests::testEcdhDeriveRawLikeDer()
+{
+	// DER encoded P-224 points, whose raw point after the first two bytes looks like DER too
+	CK_BYTE points[][59] = {
+		{
+			0x04, 0x39, 0x04, 0x37, 0x5C, 0x96, 0xF1, 0xD7, 0xDC, 0x11, 0xB9, 0x31, 0x77, 0xAF, 0xFB,
+			0x1E, 0xC7, 0xDD, 0xCB, 0xA6, 0xDB, 0xD5, 0x53, 0x55, 0x89, 0x89, 0x8C, 0x27, 0xFB, 0x41,
+			0xA3, 0x8F, 0xA2, 0x6D, 0x24, 0x8E, 0xB4, 0x39, 0xC9, 0x2E, 0x1F, 0xD3, 0x40, 0x94, 0xBB,
+			0x0C, 0x61, 0xA6, 0x23, 0xA4, 0x1E, 0x5A, 0x0D, 0xD1, 0x46, 0x19, 0x25, 0xD6, 0x6E
+		},
+		{
+			0x04, 0x39, 0x04, 0x81, 0x36, 0x57, 0x8D, 0xF9, 0x2E, 0x72, 0x8A, 0x7C, 0x81, 0x21, 0xE0,
+			0x49, 0xB3, 0x26, 0x5A, 0xE5, 0x03, 0xDF, 0xE4, 0x28, 0x8A, 0x95, 0x83, 0x63, 0x0D, 0x97,
+			0x66, 0xE6, 0xFF, 0xFD, 0xAA, 0x5F, 0x0A, 0xE1, 0x40, 0x0F, 0xF9, 0x44, 0xA4, 0x2A, 0x9B,
+			0x2D, 0x9B, 0xE2, 0xA6, 0xAC, 0xD1, 0xFF, 0xB4, 0x38, 0xC7, 0xA6, 0x52, 0x50, 0x66
+		}
+	};
+	CK_OBJECT_CLASS keyClass = CKO_SECRET_KEY;
+	CK_KEY_TYPE keyType = CKK_GENERIC_SECRET;
+	CK_BBOOL bFalse = CK_FALSE;
+	CK_BBOOL bTrue = CK_TRUE;
+	CK_BYTE secrets[2][16];
+	CK_ULONG secLen = sizeof(secrets[0]);
+	CK_ATTRIBUTE keyAttribs[] = {
+		{ CKA_CLASS, &keyClass, sizeof(keyClass) },
+		{ CKA_KEY_TYPE, &keyType, sizeof(keyType) },
+		{ CKA_SENSITIVE, &bFalse, sizeof(bFalse) },
+		{ CKA_EXTRACTABLE, &bTrue, sizeof(bTrue) },
+		{ CKA_VALUE_LEN, &secLen, sizeof(secLen) }
+	};
+	CK_ULONG keyAttribsCount = sizeof(keyAttribs)/sizeof(CK_ATTRIBUTE);
+	CK_SESSION_HANDLE hSession;
+
+	// Just make sure that we finalize any previous tests
+	CRYPTOKI_F_PTR( C_Finalize(NULL_PTR) );
+
+	CK_RV rv = CRYPTOKI_F_PTR( C_Initialize(NULL_PTR) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	rv = CRYPTOKI_F_PTR( C_OpenSession(m_initializedTokenSlotID, CKF_SERIAL_SESSION | CKF_RW_SESSION, NULL_PTR, NULL_PTR, &hSession) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	rv = CRYPTOKI_F_PTR( C_Login(hSession,CKU_USER,m_userPin1,m_userPin1Length) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	CK_OBJECT_HANDLE hPuk, hPrk, hKey;
+	rv = generateEcKeyPair("P-224",hSession,IN_SESSION,IS_PUBLIC,IN_SESSION,IS_PUBLIC,hPuk,hPrk);
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	for (size_t i = 0; i < sizeof(points)/sizeof(points[0]); i++)
+	{
+		CK_BYTE_PTR der = points[i];
+		CK_ULONG derLen = sizeof(points[i]);
+		// DER with an offset of 0, raw with an offset of 2
+		for (CK_ULONG offset = 0; offset <= 2; offset += 2)
+		{
+			CK_ECDH1_DERIVE_PARAMS parms = { CKD_NULL, 0, NULL_PTR, derLen - offset, der + offset };
+			CK_MECHANISM mechanism = { CKM_ECDH1_DERIVE, &parms, sizeof(parms) };
+			rv = CRYPTOKI_F_PTR( C_DeriveKey(hSession, &mechanism, hPrk, keyAttribs, keyAttribsCount, &hKey) );
+			CPPUNIT_ASSERT_EQUAL((CK_RV)CKR_OK, rv);
+			CK_ATTRIBUTE valAttrib = { CKA_VALUE, secrets[offset / 2], secLen };
+			rv = CRYPTOKI_F_PTR( C_GetAttributeValue(hSession, hKey, &valAttrib, 1) );
+			CPPUNIT_ASSERT(rv == CKR_OK);
+
+			// A point that is not on the curve is refused
+			der[derLen - 1] ^= 0x01;
+			rv = CRYPTOKI_F_PTR( C_DeriveKey(hSession, &mechanism, hPrk, keyAttribs, keyAttribsCount, &hKey) );
+			CPPUNIT_ASSERT(rv != CKR_OK);
+			der[derLen - 1] ^= 0x01;
+		}
+		CPPUNIT_ASSERT(memcmp(secrets[0], secrets[1], secLen) == 0);
+	}
 }
 #endif
 
