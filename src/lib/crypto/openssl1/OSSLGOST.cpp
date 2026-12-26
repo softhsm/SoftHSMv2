@@ -126,8 +126,7 @@ bool OSSLGOST::sign(PrivateKey* privateKey, const ByteString& dataToSign,
 }
 
 bool OSSLGOST::signInit(PrivateKey* privateKey, const AsymMech::Type mechanism,
-			const void* param /* = NULL */, const size_t paramLen /* = 0 */,
-		    const MechanismParam* mechanismParam /* = NULL */)
+			const MechanismParam* mechanismParam /* = NULL */)
 {
 	if (!AsymmetricAlgorithm::signInit(privateKey, mechanism, mechanismParam))
 	{

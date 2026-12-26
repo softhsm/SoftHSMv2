@@ -8,6 +8,7 @@
 ALGO_NAME="Ed448"
 OPENSSL_ALGO="ED448"
 TOKEN_DIR_NAME="tokens-ed448"
+CONFIG_MACRO="WITH_ED448"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/eddsa-import-key-test-common.sh"

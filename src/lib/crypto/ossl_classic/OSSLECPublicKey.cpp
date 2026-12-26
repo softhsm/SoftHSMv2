@@ -33,20 +33,24 @@
 #include "config.h"
 #ifdef WITH_ECC
 #include "log.h"
+#include "OSSLComp.h"
 #include "OSSLECPublicKey.h"
 #include "OSSLUtil.h"
 #include <openssl/bn.h>
+#include <openssl/ec.h>
 #include <string.h>
 
 // Constructors
 OSSLECPublicKey::OSSLECPublicKey()
 {
-	eckey = EC_KEY_new();
+	eckey = NULL;
+	orderLength = 0;
 }
 
-OSSLECPublicKey::OSSLECPublicKey(const EC_KEY* inECKEY)
+OSSLECPublicKey::OSSLECPublicKey(const EVP_PKEY* inECKEY)
 {
-	eckey = EC_KEY_new();
+	eckey = NULL;
+	orderLength = 0;
 
 	setFromOSSL(inECKEY);
 }
@@ -54,7 +58,7 @@ OSSLECPublicKey::OSSLECPublicKey(const EC_KEY* inECKEY)
 // Destructor
 OSSLECPublicKey::~OSSLECPublicKey()
 {
-	EC_KEY_free(eckey);
+	resetOSSLKey();
 }
 
 // The type
@@ -63,27 +67,15 @@ OSSLECPublicKey::~OSSLECPublicKey()
 // Get the base point order length
 unsigned long OSSLECPublicKey::getOrderLength() const
 {
-	const EC_GROUP* grp = EC_KEY_get0_group(eckey);
-	if (grp != NULL)
-	{
-		BIGNUM* order = BN_new();
-		if (order == NULL)
-			return 0;
-		if (!EC_GROUP_get_order(grp, order, NULL))
-		{
-			BN_clear_free(order);
-			return 0;
-		}
-		unsigned long len = BN_num_bytes(order);
-		BN_clear_free(order);
-		return len;
-	}
-	return 0;
+	return orderLength;
 }
 
 // Set from OpenSSL representation
-void OSSLECPublicKey::setFromOSSL(const EC_KEY* inECKEY)
+void OSSLECPublicKey::setFromOSSL(const EVP_PKEY* inPKEY)
 {
+	const EC_KEY* inECKEY = EVP_PKEY_get0_EC_KEY(const_cast<EVP_PKEY*>(inPKEY));
+	if (inECKEY == NULL) return;
+
 	const EC_GROUP* grp = EC_KEY_get0_group(inECKEY);
 	if (grp != NULL)
 	{
@@ -109,23 +101,58 @@ void OSSLECPublicKey::setEC(const ByteString& inEC)
 {
 	ECPublicKey::setEC(inEC);
 
-	EC_GROUP* grp = OSSL::byteString2grp(inEC);
-	EC_KEY_set_group(eckey, grp);
-	EC_GROUP_free(grp);
+	orderLength = OSSL::getECOrderLength(inEC);
+	resetOSSLKey();
 }
 
 void OSSLECPublicKey::setQ(const ByteString& inQ)
 {
 	ECPublicKey::setQ(inQ);
 
-	EC_POINT* pub = OSSL::byteString2pt(inQ, EC_KEY_get0_group(eckey));
-	EC_KEY_set_public_key(eckey, pub);
-	EC_POINT_free(pub);
+	resetOSSLKey();
 }
 
 // Retrieve the OpenSSL representation of the key
-EC_KEY* OSSLECPublicKey::getOSSLKey()
+EVP_PKEY* OSSLECPublicKey::getOSSLKey()
 {
+	if (eckey == NULL) createOSSLKey();
+
 	return eckey;
+}
+
+void OSSLECPublicKey::resetOSSLKey()
+{
+	EVP_PKEY_free(eckey);
+	eckey = NULL;
+}
+
+// Create the OpenSSL representation of the key
+void OSSLECPublicKey::createOSSLKey()
+{
+	if (eckey != NULL) return;
+
+	EC_KEY* key = EC_KEY_new();
+	EC_GROUP* grp = OSSL::byteString2grp(ec);
+	EC_POINT* pub = grp == NULL ? NULL : OSSL::byteString2pt(q, grp);
+	if (key == NULL || pub == NULL ||
+	    !EC_KEY_set_group(key, grp) ||
+	    !EC_KEY_set_public_key(key, pub))
+	{
+		ERROR_MSG("Could not create the EC public key object");
+		EC_KEY_free(key);
+		key = NULL;
+	}
+	EC_POINT_free(pub);
+	EC_GROUP_free(grp);
+	if (key == NULL) return;
+
+	// Use the OpenSSL implementation and not any engine
+	OSSL::useBuiltinMethod(key);
+
+	eckey = OSSL::newPKey(key);
+	if (eckey == NULL)
+	{
+		ERROR_MSG("Could not create the EC public key object");
+	}
 }
 #endif

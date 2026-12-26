@@ -321,7 +321,9 @@ void AsymWrapUnwrapTests::testRsaWrapUnwrap()
 
 	rsaWrapUnwrap(CKM_RSA_PKCS,hSessionRO,hPublicKey,hPrivateKey);
 	rsaWrapUnwrap(CKM_RSA_PKCS_OAEP,hSessionRO,hPublicKey,hPrivateKey);
+#ifdef HAVE_AES_KEY_WRAP_PAD
 	rsaWrapUnwrap(CKM_RSA_AES_KEY_WRAP, hSessionRO, hPublicKey, hPrivateKey);
+#endif
 
 	// Private Session Keys
 	rv = generateRsaKeyPair(hSessionRW, IN_SESSION, IS_PRIVATE, IN_SESSION, IS_PRIVATE, hPublicKey, hPrivateKey);
@@ -329,7 +331,9 @@ void AsymWrapUnwrapTests::testRsaWrapUnwrap()
 
 	rsaWrapUnwrap(CKM_RSA_PKCS,hSessionRO,hPublicKey,hPrivateKey);
 	rsaWrapUnwrap(CKM_RSA_PKCS_OAEP,hSessionRO,hPublicKey,hPrivateKey);
+#ifdef HAVE_AES_KEY_WRAP_PAD
 	rsaWrapUnwrap(CKM_RSA_AES_KEY_WRAP, hSessionRO, hPublicKey, hPrivateKey);
+#endif
 
 	// Public Token Keys
 	rv = generateRsaKeyPair(hSessionRW, ON_TOKEN, IS_PUBLIC, ON_TOKEN, IS_PUBLIC, hPublicKey, hPrivateKey);
@@ -337,7 +341,9 @@ void AsymWrapUnwrapTests::testRsaWrapUnwrap()
 
 	rsaWrapUnwrap(CKM_RSA_PKCS,hSessionRO,hPublicKey,hPrivateKey);
 	rsaWrapUnwrap(CKM_RSA_PKCS_OAEP,hSessionRO,hPublicKey,hPrivateKey);
+#ifdef HAVE_AES_KEY_WRAP_PAD
 	rsaWrapUnwrap(CKM_RSA_AES_KEY_WRAP, hSessionRO, hPublicKey, hPrivateKey);
+#endif
 
 	// Private Token Keys
 	rv = generateRsaKeyPair(hSessionRW, ON_TOKEN, IS_PRIVATE, ON_TOKEN, IS_PRIVATE, hPublicKey, hPrivateKey);
@@ -345,7 +351,9 @@ void AsymWrapUnwrapTests::testRsaWrapUnwrap()
 
 	rsaWrapUnwrap(CKM_RSA_PKCS,hSessionRO,hPublicKey,hPrivateKey);
 	rsaWrapUnwrap(CKM_RSA_PKCS_OAEP,hSessionRO,hPublicKey,hPrivateKey);
+#ifdef HAVE_AES_KEY_WRAP_PAD
 	rsaWrapUnwrap(CKM_RSA_AES_KEY_WRAP, hSessionRO, hPublicKey, hPrivateKey);
+#endif
 }
 
 // Reproducer: CKA_WRAP_TEMPLATE entries that carry a byte string value

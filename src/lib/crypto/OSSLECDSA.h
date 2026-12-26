@@ -38,6 +38,9 @@
 #include "HashAlgorithm.h"
 #include <openssl/ecdsa.h>
 
+class OSSLECPrivateKey;
+class OSSLECPublicKey;
+
 class OSSLECDSA : public AsymmetricAlgorithm
 {
 public:
@@ -81,6 +84,10 @@ public:
 
 private:
 	HashAlgorithm* pCurrentHash;
+
+	// Sign the hash and verify its signature
+	bool signHash(OSSLECPrivateKey* privateKey, const ByteString& hash, ByteString& signature);
+	bool verifyHash(OSSLECPublicKey* publicKey, const ByteString& hash, const ByteString& signature);
 };
 
 #endif // !_SOFTHSM_V2_OSSLECDSA_H

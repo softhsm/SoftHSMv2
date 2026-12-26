@@ -59,61 +59,42 @@ SUBDIRS =			test
 
 EXTRA_DIST =			$(srcdir)/CMakeLists.txt \
 				$(srcdir)/*.h \
-				$(srcdir)/*.cpp
+				$(srcdir)/*.cpp \
+				$(srcdir)/openssl3/*.h \
+				$(srcdir)/openssl3/*.cpp \
+				$(srcdir)/openssl1/*.h \
+				$(srcdir)/openssl1/*.cpp \
+				$(srcdir)/libressl/*.h \
+				$(srcdir)/awslc/*.h \
+				$(srcdir)/awslc/*.cpp \
+				$(srcdir)/ossl_classic/*.h \
+				$(srcdir)/ossl_classic/*.cpp
 
-# Compile with support of OpenSSL
+# Shared by all the implementations of the openssl backend
 if WITH_OPENSSL
 libsofthsm_crypto_la_SOURCES +=	OSSLAES.cpp \
 				OSSLChaCha20Poly1305.cpp \
-				OSSLComp.cpp \
 				OSSLCryptoFactory.cpp \
 				OSSLDES.cpp \
 				OSSLDH.cpp \
 				OSSLDHKeyPair.cpp \
-				OSSLDHPrivateKey.cpp \
-				OSSLDHPublicKey.cpp \
 				OSSLDSA.cpp \
 				OSSLDSAKeyPair.cpp \
-				OSSLDSAPrivateKey.cpp \
-				OSSLDSAPublicKey.cpp \
 				OSSLECDH.cpp \
 				OSSLECDSA.cpp \
 				OSSLECKeyPair.cpp \
-				OSSLECPrivateKey.cpp \
-				OSSLECPublicKey.cpp \
 				OSSLEDDSA.cpp \
 				OSSLEDKeyPair.cpp \
 				OSSLEDPrivateKey.cpp \
 				OSSLEDPublicKey.cpp \
 				OSSLEVPHashAlgorithm.cpp \
-				OSSLEVPMacAlgorithm.cpp \
-				OSSLEVPCMacAlgorithm.cpp \
 				OSSLEVPSymmetricAlgorithm.cpp \
-				OSSLGOST.cpp \
-				OSSLGOSTKeyPair.cpp \
-				OSSLGOSTPrivateKey.cpp \
-				OSSLGOSTPublicKey.cpp \
-				OSSLGOSTR3411.cpp \
 				OSSLCMAC.cpp \
 				OSSLHMAC.cpp \
 				OSSLMD5.cpp \
-				OSSLMLDSA.cpp \
-				OSSLMLDSAKeyPair.cpp \
-				OSSLMLDSAPrivateKey.cpp \
-				OSSLMLDSAPublicKey.cpp \
-				OSSLMLKEM.cpp \
-				OSSLMLKEMKeyPair.cpp \
-				OSSLMLKEMPrivateKey.cpp \
-				OSSLMLKEMPublicKey.cpp \
-				OSSLSLHDSA.cpp \
-				OSSLSLHDSAKeyPair.cpp \
-				OSSLSLHDSAPrivateKey.cpp \
-				OSSLSLHDSAPublicKey.cpp \
 				OSSLRNG.cpp \
 				OSSLRSA.cpp \
 				OSSLRSAKeyPair.cpp \
-				OSSLRSAPrivateKey.cpp \
-				OSSLRSAPublicKey.cpp \
 				OSSLSHA1.cpp \
 				OSSLSHA224.cpp \
 				OSSLSHA256.cpp \
@@ -124,6 +105,82 @@ libsofthsm_crypto_la_SOURCES +=	OSSLAES.cpp \
 				OSSLSHA3_384.cpp \
 				OSSLSHA3_512.cpp \
 				OSSLUtil.cpp
+if !WITH_OPENSSL_AWSLC
+libsofthsm_crypto_la_SOURCES +=	OSSLAESWrap.cpp
+endif
+if WITH_EDDSA_CONTEXT
+libsofthsm_crypto_la_SOURCES +=	openssl3/OSSLEDDSAInit.cpp
+else
+libsofthsm_crypto_la_SOURCES +=	OSSLEDDSAInit.cpp
+endif
+endif
+
+# openssl-v3: the provider API of OpenSSL 3.0 and later
+if WITH_OPENSSL_V3
+libsofthsm_crypto_la_SOURCES +=	openssl3/OSSLBackend.cpp \
+				openssl3/OSSLDHGen.cpp \
+				openssl3/OSSLDHPrivateKey.cpp \
+				openssl3/OSSLDHPublicKey.cpp \
+				openssl3/OSSLDSAGen.cpp \
+				openssl3/OSSLDSAPrivateKey.cpp \
+				openssl3/OSSLDSAPublicKey.cpp \
+				openssl3/OSSLECGen.cpp \
+				openssl3/OSSLECPrivateKey.cpp \
+				openssl3/OSSLECPublicKey.cpp \
+				openssl3/OSSLEVPMac.cpp \
+				openssl3/OSSLMLDSA.cpp \
+				openssl3/OSSLMLDSAKeyPair.cpp \
+				openssl3/OSSLMLDSAPrivateKey.cpp \
+				openssl3/OSSLMLDSAPublicKey.cpp \
+				openssl3/OSSLMLKEM.cpp \
+				openssl3/OSSLMLKEMKeyPair.cpp \
+				openssl3/OSSLMLKEMPrivateKey.cpp \
+				openssl3/OSSLMLKEMPublicKey.cpp \
+				openssl3/OSSLPKey.cpp \
+				openssl3/OSSLRSAPrivateKey.cpp \
+				openssl3/OSSLRSAPublicKey.cpp \
+				openssl3/OSSLSLHDSA.cpp \
+				openssl3/OSSLSLHDSAKeyPair.cpp \
+				openssl3/OSSLSLHDSAPrivateKey.cpp \
+				openssl3/OSSLSLHDSAPublicKey.cpp
+endif
+
+# Shared by the ones for the OpenSSL 1.1.1 API: v1, libressl and awslc
+if WITH_OPENSSL_CLASSIC
+libsofthsm_crypto_la_SOURCES +=	ossl_classic/OSSLDHGen.cpp \
+				ossl_classic/OSSLDHPrivateKey.cpp \
+				ossl_classic/OSSLDHPublicKey.cpp \
+				ossl_classic/OSSLDSAGen.cpp \
+				ossl_classic/OSSLDSAPrivateKey.cpp \
+				ossl_classic/OSSLDSAPublicKey.cpp \
+				ossl_classic/OSSLECGen.cpp \
+				ossl_classic/OSSLECPrivateKey.cpp \
+				ossl_classic/OSSLECPublicKey.cpp \
+				ossl_classic/OSSLEVPCMacAlgorithm.cpp \
+				ossl_classic/OSSLEVPMacAlgorithm.cpp \
+				ossl_classic/OSSLRSAPrivateKey.cpp \
+				ossl_classic/OSSLRSAPublicKey.cpp
+endif
+
+# openssl-v1: OpenSSL 1.1.1, or a later one with its deprecated API
+if WITH_OPENSSL_V1
+libsofthsm_crypto_la_SOURCES +=	openssl1/OSSLBackend.cpp \
+				openssl1/OSSLGOST.cpp \
+				openssl1/OSSLGOSTKeyPair.cpp \
+				openssl1/OSSLGOSTPrivateKey.cpp \
+				openssl1/OSSLGOSTPublicKey.cpp \
+				openssl1/OSSLGOSTR3411.cpp
+endif
+
+# openssl-libressl
+if WITH_OPENSSL_LIBRESSL
+libsofthsm_crypto_la_SOURCES +=	ossl_classic/OSSLBackend.cpp
+endif
+
+# openssl-awslc
+if WITH_OPENSSL_AWSLC
+libsofthsm_crypto_la_SOURCES +=	awslc/OSSLAESWrap.cpp \
+				ossl_classic/OSSLBackend.cpp
 endif
 
 # Compile with support of Botan

@@ -36,10 +36,7 @@
 #include "OSSLDSAPrivateKey.h"
 #include "OSSLUtil.h"
 #include <openssl/bn.h>
-#include <openssl/x509.h>
-#ifdef WITH_FIPS
-#include <openssl/fips.h>
-#endif
+#include <openssl/dsa.h>
 #include <string.h>
 
 // Constructors
@@ -48,7 +45,7 @@ OSSLDSAPrivateKey::OSSLDSAPrivateKey()
 	dsa = NULL;
 }
 
-OSSLDSAPrivateKey::OSSLDSAPrivateKey(const DSA* inDSA)
+OSSLDSAPrivateKey::OSSLDSAPrivateKey(const EVP_PKEY* inDSA)
 {
 	dsa = NULL;
 
@@ -58,15 +55,18 @@ OSSLDSAPrivateKey::OSSLDSAPrivateKey(const DSA* inDSA)
 // Destructor
 OSSLDSAPrivateKey::~OSSLDSAPrivateKey()
 {
-	DSA_free(dsa);
+	resetOSSLKey();
 }
 
 // The type
 /*static*/ const char* OSSLDSAPrivateKey::type = "OpenSSL DSA Private Key";
 
 // Set from OpenSSL representation
-void OSSLDSAPrivateKey::setFromOSSL(const DSA* inDSA)
+void OSSLDSAPrivateKey::setFromOSSL(const EVP_PKEY* inPKEY)
 {
+	const DSA* inDSA = EVP_PKEY_get0_DSA(const_cast<EVP_PKEY*>(inPKEY));
+	if (inDSA == NULL) return;
+
 	const BIGNUM* bn_p = NULL;
 	const BIGNUM* bn_q = NULL;
 	const BIGNUM* bn_g = NULL;
@@ -108,11 +108,7 @@ void OSSLDSAPrivateKey::setX(const ByteString& inX)
 {
 	DSAPrivateKey::setX(inX);
 
-	if (dsa)
-	{
-		DSA_free(dsa);
-		dsa = NULL;
-	}
+	resetOSSLKey();
 }
 
 
@@ -121,90 +117,52 @@ void OSSLDSAPrivateKey::setP(const ByteString& inP)
 {
 	DSAPrivateKey::setP(inP);
 
-	if (dsa)
-	{
-		DSA_free(dsa);
-		dsa = NULL;
-	}
+	resetOSSLKey();
 }
 
 void OSSLDSAPrivateKey::setQ(const ByteString& inQ)
 {
 	DSAPrivateKey::setQ(inQ);
 
-	if (dsa)
-	{
-		DSA_free(dsa);
-		dsa = NULL;
-	}
+	resetOSSLKey();
 }
 
 void OSSLDSAPrivateKey::setG(const ByteString& inG)
 {
 	DSAPrivateKey::setG(inG);
 
-	if (dsa)
-	{
-		DSA_free(dsa);
-		dsa = NULL;
-	}
+	resetOSSLKey();
 }
 
 // Encode into PKCS#8 DER
 ByteString OSSLDSAPrivateKey::PKCS8Encode()
 {
-	ByteString der;
-	if (dsa == NULL) createOSSLKey();
-	if (dsa == NULL) return der;
-	EVP_PKEY* pkey = EVP_PKEY_new();
-	if (pkey == NULL) return der;
-	if (!EVP_PKEY_set1_DSA(pkey, dsa))
-	{
-		EVP_PKEY_free(pkey);
-		return der;
-	}
-	PKCS8_PRIV_KEY_INFO* p8inf = EVP_PKEY2PKCS8(pkey);
-	EVP_PKEY_free(pkey);
-	if (p8inf == NULL) return der;
-	int len = i2d_PKCS8_PRIV_KEY_INFO(p8inf, NULL);
-	if (len < 0)
-	{
-		PKCS8_PRIV_KEY_INFO_free(p8inf);
-		return der;
-	}
-	der.resize(len);
-	unsigned char* priv = &der[0];
-	int len2 = i2d_PKCS8_PRIV_KEY_INFO(p8inf, &priv);
-	PKCS8_PRIV_KEY_INFO_free(p8inf);
-	if (len2 != len) der.wipe();
-	return der;
+	return OSSL::pkcs8Encode(getOSSLKey());
 }
 
 // Decode from PKCS#8 BER
 bool OSSLDSAPrivateKey::PKCS8Decode(const ByteString& ber)
 {
-	int len = ber.size();
-	if (len <= 0) return false;
-	const unsigned char* priv = ber.const_byte_str();
-	PKCS8_PRIV_KEY_INFO* p8 = d2i_PKCS8_PRIV_KEY_INFO(NULL, &priv, len);
-	if (p8 == NULL) return false;
-	EVP_PKEY* pkey = EVP_PKCS82PKEY(p8);
-	PKCS8_PRIV_KEY_INFO_free(p8);
+	EVP_PKEY* pkey = OSSL::pkcs8Decode(ber);
 	if (pkey == NULL) return false;
-	DSA* key = EVP_PKEY_get1_DSA(pkey);
+	bool rv = EVP_PKEY_get0_DSA(pkey) != NULL;
+	if (rv) setFromOSSL(pkey);
 	EVP_PKEY_free(pkey);
-	if (key == NULL) return false;
-	setFromOSSL(key);
-	DSA_free(key);
-	return true;
+	return rv;
 }
 
 // Retrieve the OpenSSL representation of the key
-DSA* OSSLDSAPrivateKey::getOSSLKey()
+EVP_PKEY* OSSLDSAPrivateKey::getOSSLKey()
 {
 	if (dsa == NULL) createOSSLKey();
 
 	return dsa;
+}
+
+void OSSLDSAPrivateKey::resetOSSLKey()
+{
+	EVP_PKEY_free(dsa);
+	dsa = NULL;
 }
 
 // Create the OpenSSL representation of the key
@@ -219,28 +177,16 @@ void OSSLDSAPrivateKey::createOSSLKey()
 		return;
 	}
 
-	dsa = DSA_new();
-	if (dsa == NULL)
+	DSA* key = DSA_new();
+	if (key == NULL)
 	{
 		ERROR_MSG("Could not create DSA object");
+		BN_CTX_free(ctx);
 		return;
 	}
 
 	// Use the OpenSSL implementation and not any engine
-#if OPENSSL_VERSION_NUMBER < 0x10100000L || defined(LIBRESSL_VERSION_NUMBER)
-
-#ifdef WITH_FIPS
-	if (FIPS_mode())
-		DSA_set_method(dsa, FIPS_dsa_openssl());
-	else
-		DSA_set_method(dsa, DSA_OpenSSL());
-#else
-	DSA_set_method(dsa, DSA_OpenSSL());
-#endif
-
-#else
-	DSA_set_method(dsa, DSA_OpenSSL());
-#endif
+	OSSL::useBuiltinMethod(key);
 
 	BIGNUM* bn_p = OSSL::byteString2bn(p);
 	BIGNUM* bn_q = OSSL::byteString2bn(q);
@@ -248,9 +194,29 @@ void OSSLDSAPrivateKey::createOSSLKey()
 	BIGNUM* bn_priv_key = OSSL::byteString2bn(x);
 	BIGNUM* bn_pub_key = BN_new();
 
-	BN_mod_exp(bn_pub_key, bn_g, bn_priv_key, bn_p, ctx);
+	// A complete key needs the public value as well
+	bool ok = bn_p != NULL && bn_q != NULL && bn_g != NULL &&
+		  bn_priv_key != NULL && bn_pub_key != NULL &&
+		  BN_mod_exp(bn_pub_key, bn_g, bn_priv_key, bn_p, ctx);
 	BN_CTX_free(ctx);
+	if (!ok)
+	{
+		ERROR_MSG("Could not create the DSA private key object");
+		BN_free(bn_p);
+		BN_free(bn_q);
+		BN_free(bn_g);
+		BN_clear_free(bn_priv_key);
+		BN_free(bn_pub_key);
+		DSA_free(key);
+		return;
+	}
 
-	DSA_set0_pqg(dsa, bn_p, bn_q, bn_g);
-	DSA_set0_key(dsa, bn_pub_key, bn_priv_key);
+	DSA_set0_pqg(key, bn_p, bn_q, bn_g);
+	DSA_set0_key(key, bn_pub_key, bn_priv_key);
+
+	dsa = OSSL::newPKey(key);
+	if (dsa == NULL)
+	{
+		ERROR_MSG("Could not create the DSA private key object");
+	}
 }

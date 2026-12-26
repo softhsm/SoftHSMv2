@@ -56,23 +56,12 @@ void crypto_init()
 {
 	// We do not need to do this one
 	// OpenSSL_add_all_algorithms();
-#ifdef WITH_FIPS
-	// The PKCS#11 library might be using a FIPS capable OpenSSL
-	if (FIPS_mode())
-		return;
-	if (!FIPS_mode_set(1))
-	{
-		fprintf(stderr, "ERROR: can't enter into FIPS mode.\n");
-		exit(0);
-	}
-#endif
 }
 
 // Final OpenSSL
 void crypto_final()
 {
-	// EVP_cleanup();
-	CRYPTO_cleanup_all_ex_data();
+	// The library cleans up on exit
 }
 
 int crypto_import_aes_key
@@ -147,10 +136,10 @@ int crypto_import_key_pair
 		return 1;
 	}
 
-	RSA* rsa = NULL;
-	DSA* dsa = NULL;
+	EVP_PKEY* rsa = NULL;
+	EVP_PKEY* dsa = NULL;
 #ifdef WITH_ECC
-	EC_KEY* ecdsa = NULL;
+	EVP_PKEY* ecdsa = NULL;
 #endif
 #ifdef WITH_EDDSA
 	EVP_PKEY* eddsa = NULL;
@@ -174,14 +163,17 @@ int crypto_import_key_pair
 		{
 			case EVP_PKEY_RSA:
 			case EVP_PKEY_RSA_PSS:
-				rsa = EVP_PKEY_get1_RSA(pkey);
+				EVP_PKEY_up_ref(pkey);
+				rsa = pkey;
 				break;
 			case EVP_PKEY_DSA:
-				dsa = EVP_PKEY_get1_DSA(pkey);
+				EVP_PKEY_up_ref(pkey);
+				dsa = pkey;
 				break;
 	#ifdef WITH_ECC
 			case EVP_PKEY_EC:
-				ecdsa = EVP_PKEY_get1_EC_KEY(pkey);
+				EVP_PKEY_up_ref(pkey);
+				ecdsa = pkey;
 				break;
 	#endif
 	#ifdef WITH_EDDSA
@@ -245,18 +237,18 @@ int crypto_import_key_pair
 	if (rsa)
 	{
 		result = crypto_save_rsa(hSession, label, objID, objIDLen, noPublicKey, rsa);
-		RSA_free(rsa);
+		EVP_PKEY_free(rsa);
 	}
 	else if (dsa)
 	{
 		result = crypto_save_dsa(hSession, label, objID, objIDLen, noPublicKey, dsa);
-		DSA_free(dsa);
+		EVP_PKEY_free(dsa);
 	}
 #ifdef WITH_ECC
 	else if (ecdsa)
 	{
 		result = crypto_save_ecdsa(hSession, label, objID, objIDLen, noPublicKey, ecdsa);
-		EC_KEY_free(ecdsa);
+		EVP_PKEY_free(ecdsa);
 	}
 #endif
 #ifdef WITH_EDDSA
@@ -504,7 +496,7 @@ int crypto_save_rsa
 	char* objID,
 	size_t objIDLen,
 	int noPublicKey,
-	RSA* rsa
+	EVP_PKEY* rsa
 )
 {
 	rsa_key_material_t* keyMat = crypto_malloc_rsa(rsa);
@@ -580,8 +572,27 @@ int crypto_save_rsa
 	return 0;
 }
 
+// Store the number in a new buffer and free it
+static CK_VOID_PTR crypto_bn2bin(BIGNUM* bn, CK_ULONG* size)
+{
+	if (bn == NULL)
+	{
+		return NULL;
+	}
+
+	*size = BN_num_bytes(bn);
+	CK_VOID_PTR bin = (CK_VOID_PTR)malloc(*size);
+	if (bin != NULL)
+	{
+		BN_bn2bin(bn, (unsigned char*)bin);
+	}
+	BN_clear_free(bn);
+
+	return bin;
+}
+
 // Convert the OpenSSL key to binary
-rsa_key_material_t* crypto_malloc_rsa(RSA* rsa)
+rsa_key_material_t* crypto_malloc_rsa(EVP_PKEY* rsa)
 {
 	if (rsa == NULL)
 	{
@@ -594,35 +605,14 @@ rsa_key_material_t* crypto_malloc_rsa(RSA* rsa)
 		return NULL;
 	}
 
-	const BIGNUM* bn_e = NULL;
-	const BIGNUM* bn_n = NULL;
-	const BIGNUM* bn_d = NULL;
-	const BIGNUM* bn_p = NULL;
-	const BIGNUM* bn_q = NULL;
-	const BIGNUM* bn_dmp1 = NULL;
-	const BIGNUM* bn_dmq1 = NULL;
-	const BIGNUM* bn_iqmp = NULL;
-	RSA_get0_factors(rsa, &bn_p, &bn_q);
-	RSA_get0_crt_params(rsa, &bn_dmp1, &bn_dmq1, &bn_iqmp);
-	RSA_get0_key(rsa, &bn_n, &bn_e, &bn_d);
-
-	keyMat->sizeE = BN_num_bytes(bn_e);
-	keyMat->sizeN = BN_num_bytes(bn_n);
-	keyMat->sizeD = BN_num_bytes(bn_d);
-	keyMat->sizeP = BN_num_bytes(bn_p);
-	keyMat->sizeQ = BN_num_bytes(bn_q);
-	keyMat->sizeDMP1 = BN_num_bytes(bn_dmp1);
-	keyMat->sizeDMQ1 = BN_num_bytes(bn_dmq1);
-	keyMat->sizeIQMP = BN_num_bytes(bn_iqmp);
-
-	keyMat->bigE = (CK_VOID_PTR)malloc(keyMat->sizeE);
-	keyMat->bigN = (CK_VOID_PTR)malloc(keyMat->sizeN);
-	keyMat->bigD = (CK_VOID_PTR)malloc(keyMat->sizeD);
-	keyMat->bigP = (CK_VOID_PTR)malloc(keyMat->sizeP);
-	keyMat->bigQ = (CK_VOID_PTR)malloc(keyMat->sizeQ);
-	keyMat->bigDMP1 = (CK_VOID_PTR)malloc(keyMat->sizeDMP1);
-	keyMat->bigDMQ1 = (CK_VOID_PTR)malloc(keyMat->sizeDMQ1);
-	keyMat->bigIQMP = (CK_VOID_PTR)malloc(keyMat->sizeIQMP);
+	keyMat->bigE = crypto_bn2bin(crypto_get_bn(rsa, KEY_RSA_E), &keyMat->sizeE);
+	keyMat->bigN = crypto_bn2bin(crypto_get_bn(rsa, KEY_RSA_N), &keyMat->sizeN);
+	keyMat->bigD = crypto_bn2bin(crypto_get_bn(rsa, KEY_RSA_D), &keyMat->sizeD);
+	keyMat->bigP = crypto_bn2bin(crypto_get_bn(rsa, KEY_RSA_P), &keyMat->sizeP);
+	keyMat->bigQ = crypto_bn2bin(crypto_get_bn(rsa, KEY_RSA_Q), &keyMat->sizeQ);
+	keyMat->bigDMP1 = crypto_bn2bin(crypto_get_bn(rsa, KEY_RSA_DMP1), &keyMat->sizeDMP1);
+	keyMat->bigDMQ1 = crypto_bn2bin(crypto_get_bn(rsa, KEY_RSA_DMQ1), &keyMat->sizeDMQ1);
+	keyMat->bigIQMP = crypto_bn2bin(crypto_get_bn(rsa, KEY_RSA_IQMP), &keyMat->sizeIQMP);
 
 	if
 	(
@@ -639,15 +629,6 @@ rsa_key_material_t* crypto_malloc_rsa(RSA* rsa)
 		crypto_free_rsa(keyMat);
 		return NULL;
 	}
-
-	BN_bn2bin(bn_e, (unsigned char*)keyMat->bigE);
-	BN_bn2bin(bn_n, (unsigned char*)keyMat->bigN);
-	BN_bn2bin(bn_d, (unsigned char*)keyMat->bigD);
-	BN_bn2bin(bn_p, (unsigned char*)keyMat->bigP);
-	BN_bn2bin(bn_q, (unsigned char*)keyMat->bigQ);
-	BN_bn2bin(bn_dmp1, (unsigned char*)keyMat->bigDMP1);
-	BN_bn2bin(bn_dmq1, (unsigned char*)keyMat->bigDMQ1);
-	BN_bn2bin(bn_iqmp, (unsigned char*)keyMat->bigIQMP);
 
 	return keyMat;
 }
@@ -675,7 +656,7 @@ int crypto_save_dsa
 	char* objID,
 	size_t objIDLen,
 	int noPublicKey,
-	DSA* dsa
+	EVP_PKEY* dsa
 )
 {
 	dsa_key_material_t* keyMat = crypto_malloc_dsa(dsa);
@@ -750,7 +731,7 @@ int crypto_save_dsa
 }
 
 // Convert the OpenSSL key to binary
-dsa_key_material_t* crypto_malloc_dsa(DSA* dsa)
+dsa_key_material_t* crypto_malloc_dsa(EVP_PKEY* dsa)
 {
 	if (dsa == NULL)
 	{
@@ -763,37 +744,17 @@ dsa_key_material_t* crypto_malloc_dsa(DSA* dsa)
 		return NULL;
 	}
 
-	const BIGNUM* bn_p = NULL;
-	const BIGNUM* bn_q = NULL;
-	const BIGNUM* bn_g = NULL;
-	const BIGNUM* bn_priv_key = NULL;
-	const BIGNUM* bn_pub_key = NULL;
-	DSA_get0_pqg(dsa, &bn_p, &bn_q, &bn_g);
-	DSA_get0_key(dsa, &bn_pub_key, &bn_priv_key);
-
-	keyMat->sizeP = BN_num_bytes(bn_p);
-	keyMat->sizeQ = BN_num_bytes(bn_q);
-	keyMat->sizeG = BN_num_bytes(bn_g);
-	keyMat->sizeX = BN_num_bytes(bn_priv_key);
-	keyMat->sizeY = BN_num_bytes(bn_pub_key);
-
-	keyMat->bigP = (CK_VOID_PTR)malloc(keyMat->sizeP);
-	keyMat->bigQ = (CK_VOID_PTR)malloc(keyMat->sizeQ);
-	keyMat->bigG = (CK_VOID_PTR)malloc(keyMat->sizeG);
-	keyMat->bigX = (CK_VOID_PTR)malloc(keyMat->sizeX);
-	keyMat->bigY = (CK_VOID_PTR)malloc(keyMat->sizeY);
+	keyMat->bigP = crypto_bn2bin(crypto_get_bn(dsa, KEY_DSA_P), &keyMat->sizeP);
+	keyMat->bigQ = crypto_bn2bin(crypto_get_bn(dsa, KEY_DSA_Q), &keyMat->sizeQ);
+	keyMat->bigG = crypto_bn2bin(crypto_get_bn(dsa, KEY_DSA_G), &keyMat->sizeG);
+	keyMat->bigX = crypto_bn2bin(crypto_get_bn(dsa, KEY_DSA_PRIV), &keyMat->sizeX);
+	keyMat->bigY = crypto_bn2bin(crypto_get_bn(dsa, KEY_DSA_PUB), &keyMat->sizeY);
 
 	if (!keyMat->bigP || !keyMat->bigQ || !keyMat->bigG || !keyMat->bigX || !keyMat->bigY)
 	{
 		crypto_free_dsa(keyMat);
 		return NULL;
 	}
-
-	BN_bn2bin(bn_p, (unsigned char*)keyMat->bigP);
-	BN_bn2bin(bn_q, (unsigned char*)keyMat->bigQ);
-	BN_bn2bin(bn_g, (unsigned char*)keyMat->bigG);
-	BN_bn2bin(bn_priv_key, (unsigned char*)keyMat->bigX);
-	BN_bn2bin(bn_pub_key, (unsigned char*)keyMat->bigY);
 
 	return keyMat;
 }
@@ -820,7 +781,7 @@ int crypto_save_ecdsa
 	char* objID,
 	size_t objIDLen,
 	int noPublicKey,
-	EC_KEY* ecdsa
+	EVP_PKEY* ecdsa
 )
 {
 	ecdsa_key_material_t* keyMat = crypto_malloc_ecdsa(ecdsa);
@@ -890,25 +851,16 @@ int crypto_save_ecdsa
 	return 0;
 }
 
-// Convert the OpenSSL key to binary
-ecdsa_key_material_t* crypto_malloc_ecdsa(EC_KEY* ec_key)
+// Convert the private value, the curve and the public point to binary
+static ecdsa_key_material_t* crypto_malloc_ecdsa(const BIGNUM* d, const EC_GROUP* group, const EC_POINT* point)
 {
 	int result;
-
-	if (ec_key == NULL)
-	{
-		return NULL;
-	}
 
 	ecdsa_key_material_t* keyMat = (ecdsa_key_material_t*)malloc(sizeof(ecdsa_key_material_t));
 	if (keyMat == NULL)
 	{
 		return NULL;
 	}
-
-	const BIGNUM *d = EC_KEY_get0_private_key(ec_key);
-	const EC_GROUP *group = EC_KEY_get0_group(ec_key);
-	const EC_POINT *point = EC_KEY_get0_public_key(ec_key);
 
 	keyMat->sizeParams = i2d_ECPKParameters(group, NULL);
 	keyMat->sizeD = BN_num_bytes(d);
@@ -1011,6 +963,31 @@ ecdsa_key_material_t* crypto_malloc_ecdsa(EC_KEY* ec_key)
 			return NULL;
 		}
 	}
+
+	return keyMat;
+}
+
+// Convert the OpenSSL key to binary
+ecdsa_key_material_t* crypto_malloc_ecdsa(EVP_PKEY* ec_key)
+{
+	if (ec_key == NULL)
+	{
+		return NULL;
+	}
+
+	ecdsa_key_material_t* keyMat = NULL;
+	BIGNUM* d = crypto_get_bn(ec_key, KEY_EC_PRIV);
+	EC_GROUP* group = NULL;
+	EC_POINT* point = NULL;
+
+	if (d != NULL && crypto_get_ec(ec_key, &group, &point))
+	{
+		keyMat = crypto_malloc_ecdsa(d, group, point);
+	}
+
+	BN_clear_free(d);
+	EC_POINT_free(point);
+	EC_GROUP_free(group);
 
 	return keyMat;
 }

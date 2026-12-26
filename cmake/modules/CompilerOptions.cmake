@@ -222,6 +222,8 @@ if(WITH_CRYPTO_BACKEND STREQUAL "botan")
                 )
         if(COMPILE_RESULT AND RUN_ED25519 EQUAL 0)
             set(WITH_EDDSA 1)
+            # Botan 2 has no context data and the backend has no Ed448
+            set(WITH_EDDSA_PREHASH 1)
             message(STATUS "Botan: Found ED25519")
         else()
             set(error_msg "Botan: Cannot find ED25519! Botan library has no EDDSA support!")
@@ -255,10 +257,6 @@ if(WITH_CRYPTO_BACKEND STREQUAL "botan")
     # version, so no version detection is needed.
     set(WITH_SHA3 1)
     message(STATUS "Botan: SHA3 is supported")
-
-    if(ENABLE_FIPS)
-        message(FATAL_ERROR "Botan does not support FIPS 140-2 mode")
-    endif(ENABLE_FIPS)
 
     # Compile with AES KEY WRAP
     set(HAVE_AES_KEY_WRAP 1)
@@ -298,9 +296,13 @@ if(WITH_CRYPTO_BACKEND STREQUAL "botan")
     # Restore flags
     set(CMAKE_CXX_FLAGS ${TMP_CXX_FLAGS})
 
-# Find OpenSSL Crypto Backend
-elseif(WITH_CRYPTO_BACKEND STREQUAL "openssl")
+# Find the crypto backend for the OpenSSL API. openssl takes the implementation
+# that fits the library, a suffix selects one of them: v3 uses the provider API
+# of OpenSSL 3.0 or later, v1, libressl and awslc share the code for the
+# OpenSSL 1.1.1 API.
+elseif(WITH_CRYPTO_BACKEND MATCHES "^openssl(-(v3|v1|libressl|awslc))?$")
     set(WITH_OPENSSL 1)
+    set(WITH_OPENSSL_BACKEND "${CMAKE_MATCH_2}")
 
     include(FindOpenSSL)
     if(NOT OPENSSL_FOUND)
@@ -312,6 +314,94 @@ elseif(WITH_CRYPTO_BACKEND STREQUAL "openssl")
     message(STATUS "OpenSSL: Found version ${OPENSSL_VERSION}")
     message(STATUS "OpenSSL: Includes: ${CRYPTO_INCLUDES}")
     message(STATUS "OpenSSL: Libs: ${CRYPTO_LIBS}")
+
+    # acx_openssl_backend.m4
+    include(CheckCSourceCompiles)
+    set(CMAKE_REQUIRED_INCLUDES ${CRYPTO_INCLUDES})
+    unset(CRYPTO_LIB_IS_LIBRESSL CACHE)
+    unset(CRYPTO_LIB_IS_AWSLC CACHE)
+    unset(CRYPTO_LIB_IS_OPENSSL3 CACHE)
+    check_c_source_compiles("
+        #include <openssl/opensslv.h>
+        #include <openssl/crypto.h>
+        #ifndef LIBRESSL_VERSION_NUMBER
+        #error Not LibreSSL
+        #endif
+        int main(void) { return 0; }" CRYPTO_LIB_IS_LIBRESSL)
+    check_c_source_compiles("
+        #include <openssl/opensslv.h>
+        #include <openssl/crypto.h>
+        #ifndef OPENSSL_IS_AWSLC
+        #error Not AWS-LC
+        #endif
+        int main(void) { return 0; }" CRYPTO_LIB_IS_AWSLC)
+    check_c_source_compiles("
+        #include <openssl/opensslv.h>
+        #include <openssl/crypto.h>
+        #if defined(LIBRESSL_VERSION_NUMBER) || defined(OPENSSL_IS_BORINGSSL) || OPENSSL_VERSION_NUMBER < 0x30000000L
+        #error Not OpenSSL 3.0 or later
+        #endif
+        int main(void) { return 0; }" CRYPTO_LIB_IS_OPENSSL3)
+
+    if(CRYPTO_LIB_IS_LIBRESSL)
+        set(CRYPTO_LIB_BACKEND "libressl")
+    elseif(CRYPTO_LIB_IS_AWSLC)
+        set(CRYPTO_LIB_BACKEND "awslc")
+    elseif(CRYPTO_LIB_IS_OPENSSL3)
+        set(CRYPTO_LIB_BACKEND "v3")
+    else()
+        set(CRYPTO_LIB_BACKEND "v1")
+    endif()
+    if(NOT WITH_OPENSSL_BACKEND)
+        set(WITH_OPENSSL_BACKEND ${CRYPTO_LIB_BACKEND})
+    elseif(WITH_OPENSSL_BACKEND STREQUAL "v3" AND CRYPTO_LIB_BACKEND STREQUAL "v1")
+        message(FATAL_ERROR "openssl-v3 needs OpenSSL 3.0 or later. Use -DWITH_CRYPTO_BACKEND=openssl or openssl-v1.")
+    elseif(NOT WITH_OPENSSL_BACKEND STREQUAL CRYPTO_LIB_BACKEND AND
+           NOT (WITH_OPENSSL_BACKEND STREQUAL "v1" AND CRYPTO_LIB_BACKEND STREQUAL "v3"))
+        message(FATAL_ERROR "${WITH_CRYPTO_BACKEND} cannot be built with this library. Use -DWITH_CRYPTO_BACKEND=openssl to take the implementation that fits it.")
+    endif()
+    message(STATUS "OpenSSL: Using the ${WITH_OPENSSL_BACKEND} implementation of the crypto backend")
+
+    if(WITH_OPENSSL_BACKEND STREQUAL "libressl")
+        unset(LIBRESSL_VERSION_SUPPORTED CACHE)
+        check_c_source_compiles("
+            #include <openssl/opensslv.h>
+            #if LIBRESSL_VERSION_NUMBER < 0x3090000fL
+            #error LibreSSL too old
+            #endif
+            int main(void) { return 0; }" LIBRESSL_VERSION_SUPPORTED)
+        if(NOT LIBRESSL_VERSION_SUPPORTED)
+            message(FATAL_ERROR "LibreSSL 3.9.0 or newer is required")
+        endif()
+    elseif(WITH_OPENSSL_BACKEND STREQUAL "awslc")
+        set(WITH_AWSLC 1)
+    elseif(WITH_OPENSSL_BACKEND STREQUAL "v1")
+        unset(OPENSSL_VERSION_SUPPORTED CACHE)
+        check_c_source_compiles("
+            #include <openssl/opensslv.h>
+            #if OPENSSL_VERSION_NUMBER < 0x10101000L
+            #error OpenSSL too old
+            #endif
+            int main(void) { return 0; }" OPENSSL_VERSION_SUPPORTED)
+        if(NOT OPENSSL_VERSION_SUPPORTED)
+            message(FATAL_ERROR "OpenSSL 1.1.1 or newer is required")
+        endif()
+        # It is made of the API that OpenSSL 3.0 deprecates
+        set(OPENSSL_SUPPRESS_DEPRECATED 1)
+    endif()
+    unset(CMAKE_REQUIRED_INCLUDES)
+
+    # The post-quantum algorithms need the provider API, GOST the engines
+    if(NOT WITH_OPENSSL_BACKEND STREQUAL "v3")
+        if(ENABLE_MLDSA OR ENABLE_SLHDSA OR ENABLE_MLKEM)
+            message(FATAL_ERROR "ML-DSA, SLH-DSA and ML-KEM need the openssl-v3 crypto backend and OpenSSL 3.5 or later")
+        endif()
+    endif()
+    if(NOT WITH_OPENSSL_BACKEND STREQUAL "v1")
+        if(ENABLE_GOST)
+            message(FATAL_ERROR "GOST is only supported by the openssl-v1 and botan crypto backends")
+        endif()
+    endif()
 
     if(WIN32)
         set(_ossl_inc "${OPENSSL_INCLUDE_DIR}")
@@ -378,10 +468,27 @@ elseif(WITH_CRYPTO_BACKEND STREQUAL "openssl")
                     "-DINCLUDE_DIRECTORIES=${CRYPTO_INCLUDES}"
                 )
         if(COMPILE_RESULT AND RUN_ED448 EQUAL 0)
+            set(WITH_ED448 1)
             message(STATUS "OpenSSL: Found ED448")
         else()
-            # Not used in SoftHSM
             message(STATUS "OpenSSL: Cannot find ED448!")
+        endif()
+        # The pre-hash and context variants came with the EdDSA instances in OpenSSL 3.2
+        if(WITH_OPENSSL_BACKEND STREQUAL "v3")
+            set(CMAKE_REQUIRED_INCLUDES ${CRYPTO_INCLUDES})
+            unset(OPENSSL_EDDSA_INSTANCES CACHE)
+            check_c_source_compiles("
+                #include <openssl/core_names.h>
+                int main(void) { const char *name = OSSL_SIGNATURE_PARAM_INSTANCE; return name == 0; }"
+                OPENSSL_EDDSA_INSTANCES)
+            unset(CMAKE_REQUIRED_INCLUDES)
+            if(OPENSSL_EDDSA_INSTANCES)
+                set(WITH_EDDSA_PREHASH 1)
+                set(WITH_EDDSA_CONTEXT 1)
+                message(STATUS "OpenSSL: Found EDDSA instances")
+            else()
+                message(STATUS "OpenSSL: Cannot find EDDSA instances!")
+            endif()
         endif()
     else(ENABLE_EDDSA)
         message(STATUS "OpenSSL: Support for EDDSA is disabled")
@@ -487,25 +594,12 @@ elseif(WITH_CRYPTO_BACKEND STREQUAL "openssl")
         message(STATUS "OpenSSL: Support for GOST is disabled")
     endif(ENABLE_GOST)
 
-    # acx_openssl_fips.m4
-    if(ENABLE_FIPS)
-        set(testfile ${CMAKE_SOURCE_DIR}/cmake/modules/tests/test_openssl_fips.c)
-        try_run(RUN_FIPS COMPILE_RESULT
-                "${CMAKE_BINARY_DIR}/prebuild_santity_tests" ${testfile}
-                LINK_LIBRARIES ${CRYPTO_LIBS}
-                CMAKE_FLAGS
-                    "-DINCLUDE_DIRECTORIES=${CRYPTO_INCLUDES}"
-                )
-        if(COMPILE_RESULT AND RUN_FIPS EQUAL 0)
-            set(WITH_FIPS 1)
-            message(STATUS "OpenSSL: Found working FIPS_mode_set()")
-        else()
-            set(error_msg "OpenSSL: FIPS_mode_set(1) failed. OpenSSL library is not FIPS capable!")
-            message(FATAL_ERROR ${error_msg})
-        endif()
-    else(ENABLE_FIPS)
-        message(STATUS "OpenSSL: Support for FIPS 140-2 mode is disabled")
-    endif(ENABLE_FIPS)
+    # AWS-LC has its own functions for the AES key wrapping
+    if(WITH_OPENSSL_BACKEND STREQUAL "awslc")
+        set(HAVE_AES_KEY_WRAP 1)
+        set(HAVE_AES_KEY_WRAP_PAD 1)
+        message(STATUS "AWS-LC: RFC 3394 and RFC 5649 are supported")
+    else()
 
     # acx_openssl_rfc3349
     set(testfile ${CMAKE_SOURCE_DIR}/cmake/modules/tests/test_openssl_rfc3394.c)
@@ -537,13 +631,28 @@ elseif(WITH_CRYPTO_BACKEND STREQUAL "openssl")
         message(STATUS "OpenSSL: RFC 5649 is not supported")
     endif()
 
+    endif()
+
     # Compile with RAW PKCS PSS
     set(WITH_RAW_PSS 1)
     # Compile with AES_GCM
     set(WITH_AES_GCM 1)
 
+    # The sources of the implementation are in subdirectories of the crypto
+    # library, v1, libressl and awslc share the code for the OpenSSL 1.1.1 API
+    if(WITH_OPENSSL_BACKEND STREQUAL "v3")
+        list(APPEND CRYPTO_INCLUDES ${CMAKE_SOURCE_DIR}/src/lib/crypto/openssl3)
+    elseif(WITH_OPENSSL_BACKEND STREQUAL "v1")
+        list(APPEND CRYPTO_INCLUDES ${CMAKE_SOURCE_DIR}/src/lib/crypto/openssl1)
+    else()
+        list(APPEND CRYPTO_INCLUDES ${CMAKE_SOURCE_DIR}/src/lib/crypto/${WITH_OPENSSL_BACKEND})
+    endif()
+    if(NOT WITH_OPENSSL_BACKEND STREQUAL "v3")
+        list(APPEND CRYPTO_INCLUDES ${CMAKE_SOURCE_DIR}/src/lib/crypto/ossl_classic)
+    endif()
+
 else()
-    message(FATAL_ERROR "Crypto backend '${WITH_CRYPTO_BACKEND}' not supported. Use openssl or botan.")
+    message(FATAL_ERROR "Crypto backend '${WITH_CRYPTO_BACKEND}' not supported. Use openssl, openssl-v3, openssl-v1, openssl-libressl, openssl-awslc or botan.")
 endif()
 
 # Find SQLite3

@@ -10,6 +10,9 @@
 #   ALGO_NAME        – human-readable algorithm name, e.g. "Ed25519"
 #   OPENSSL_ALGO     – OpenSSL algorithm identifier, e.g. "ED25519"
 #   TOKEN_DIR_NAME   – token directory name, e.g. "tokens-ed25519"
+#
+# Optional variables:
+#   CONFIG_MACRO     – config.h macro set when the curve is built in, e.g. "WITH_ED448"
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/test-common.sh"
 
@@ -20,6 +23,11 @@ fi
 
 if is_botan_module ; then
 	echo "This test requires the OpenSSL-based SoftHSM2, skipping." >&2
+	exit 77
+fi
+
+if test -n "$CONFIG_MACRO" && ! build_has "$CONFIG_MACRO" ; then
+	echo "This test requires SoftHSM2 with $ALGO_NAME support, skipping." >&2
 	exit 77
 fi
 

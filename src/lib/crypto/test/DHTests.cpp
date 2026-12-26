@@ -166,6 +166,11 @@ void DHTests::testSerialisation()
 
 void DHTests::testPKCS8()
 {
+#ifdef WITH_AWSLC
+	// AWS-LC cannot encode DH private keys
+	return;
+#endif
+
 	// Generate 1024-bit parameters for testing
 	AsymmetricParameters* p;
 

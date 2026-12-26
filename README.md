@@ -33,11 +33,25 @@ because of the PKCS#11 interface.
 
 ## Dependencies
 
-SoftHSM depends on a cryptographic library, Botan or OpenSSL.
-Minimum required versions:
+SoftHSM depends on a cryptographic library, which is selected with
+--with-crypto-backend:
 
-- Botan 2.11.0
-- OpenSSL 1.0.0
+- openssl: OpenSSL 1.1.1 or later, LibreSSL 3.9.0 or later, or AWS-LC (the
+  default)
+- botan: Botan 2.11.0 or later
+
+The openssl backend has an implementation for each of its libraries and
+takes the one that fits the library it finds. A suffix selects one instead:
+
+- openssl-v3: OpenSSL 3.0.0 or later
+- openssl-v1: OpenSSL 1.1.1. It also builds with OpenSSL 3, where it keeps
+  using the API that OpenSSL 3.0 deprecated. Select it there for applications
+  that use SoftHSM through an OpenSSL engine, such as the one of libp11
+- openssl-libressl: LibreSSL 3.9.0 or later
+- openssl-awslc: AWS-LC
+
+They do not support the same set of algorithms. ML-DSA, SLH-DSA and ML-KEM
+need openssl-v3 and OpenSSL 3.5, GOST needs openssl-v1 or the botan backend.
 
 The GNU Autotools (Autoconf, Automake, Libtool) are also required for building
 the software. It is also recommended to install pkg-config so that the
@@ -84,8 +98,11 @@ Options:
 	--enable-mlkem		Enable support for ML-KEM (default detect)
 	--enable-sha3		Enable support for SHA3 (default detect)
 	--disable-visibility	Disable hidden visibilty link mode [enabled]
-	--with-crypto-backend	Select crypto backend (openssl|botan)
-	--with-openssl=PATH	Specify prefix of path of OpenSSL
+	--with-crypto-backend	Select crypto backend (openssl|openssl-v3|
+				openssl-v1|openssl-libressl|openssl-awslc|
+				botan)
+	--with-openssl=PATH	Specify prefix of path of OpenSSL, LibreSSL
+				or AWS-LC
 	--with-botan=PATH	Specify prefix of path of Botan
 	--with-migrate		Build the migration tool. Used when migrating
 				a SoftHSM v1 token database. Requires SQLite3

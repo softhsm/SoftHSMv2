@@ -44,64 +44,7 @@
 #include <openssl/evp.h>
 #include <openssl/pem.h>
 #include <openssl/err.h>
-#if OPENSSL_VERSION_NUMBER >= 0x30200000L
-#include <openssl/params.h>
-#include <openssl/core_names.h>
-#endif
 #include <string.h>
-
-#if OPENSSL_VERSION_NUMBER >= 0x30200000L
-bool OSSLEDDSA::buildInstanceParams(OSSL_PARAM* params, size_t orderLength, bool preHash, const ByteString& contextData, const char* operation)
-{
-	// Select the instance based on key type and pre-hash flag
-	// Ed25519: orderLength = 32, Ed448: orderLength = 57
-	const char* instance = NULL;
-
-	DEBUG_MSG("%s with key of order length %zu, contextData.size(): %zu, keySize: %zu, preHash: %s", operation, orderLength, contextData.size(), orderLength, preHash ? "true" : "false");
-
-	if (orderLength == 32)
-	{
-		if (preHash)
-		{
-			instance = "Ed25519ph";
-		}
-		else if (contextData.size() > 0)
-		{
-			instance = "Ed25519ctx";
-		}
-	}
-	else if (orderLength == 57)
-	{
-		if (preHash)
-		{
-			instance = "Ed448ph";
-		}
-		else
-		{
-			instance = "Ed448";
-		}
-	}
-	else
-	{
-		ERROR_MSG("EDDSA: Unknown EdDSA key size: %zu", orderLength);
-		return false;
-	}
-
-	size_t i = 0;
-	if (instance != NULL)
-	{
-		DEBUG_MSG("Setting instance for %s: %s", operation, instance);
-		params[i++] = OSSL_PARAM_construct_utf8_string(OSSL_SIGNATURE_PARAM_INSTANCE, (char*) instance, 0);
-	}
-	if (contextData.size() > 0)
-	{
-		params[i++] = OSSL_PARAM_construct_octet_string(OSSL_SIGNATURE_PARAM_CONTEXT_STRING, (void*) contextData.const_byte_str(), contextData.size());
-	}
-	params[i] = OSSL_PARAM_construct_end();
-
-	return true;
-}
-#endif
 
 // Signing functions
 bool OSSLEDDSA::sign(PrivateKey* privateKey, const ByteString& dataToSign,
@@ -132,27 +75,6 @@ bool OSSLEDDSA::sign(PrivateKey* privateKey, const ByteString& dataToSign,
 		return false;
 	}
 
-#if OPENSSL_VERSION_NUMBER >= 0x30200000L
-	bool preHash = false;
-	ByteString contextData;
-	if (mechanismParam != NULL && mechanismParam->isOfType(EDDSAMechanismParam::type))
-	{
-		EDDSAMechanismParam* eddsaParam = (EDDSAMechanismParam*) mechanismParam;
-		preHash = eddsaParam->prehash;
-		contextData = eddsaParam->contextData;
-	}
-#else
-	if (mechanismParam != NULL && mechanismParam->isOfType(EDDSAMechanismParam::type))
-	{
-		EDDSAMechanismParam* eddsaParam = (EDDSAMechanismParam*) mechanismParam;
-		if (eddsaParam->prehash || eddsaParam->contextData.size() > 0)
-		{
-			ERROR_MSG("EDDSA: Pre-hash and context data are not supported in OpenSSL < 3.2");
-			return false;
-		}
-	}
-#endif
-
 	// Perform the signature operation
 	size_t len = pk->getOrderLength();
 	if (len == 0)
@@ -165,21 +87,8 @@ bool OSSLEDDSA::sign(PrivateKey* privateKey, const ByteString& dataToSign,
 	memset(&signature[0], 0, len);
 	EVP_MD_CTX* ctx = EVP_MD_CTX_new();
 
-#if OPENSSL_VERSION_NUMBER >= 0x30200000L
-	OSSL_PARAM params[3];
-	if (!buildInstanceParams(params, pk->getOrderLength(), preHash, contextData, "Signing"))
+	if (!initDigest(ctx, pkey, pk->getOrderLength(), mechanismParam, true))
 	{
-		EVP_MD_CTX_free(ctx);
-		return false;
-	}
-
-	if (!EVP_DigestSignInit_ex(ctx, NULL, NULL, NULL, NULL, pkey, params))
-#else
-	if (!EVP_DigestSignInit(ctx, NULL, NULL, NULL, pkey))
-#endif
-	{
-		long err = ERR_get_error();
-		ERROR_MSG("EDDSA sign init failed (0x%08X): %s", err, ERR_error_string(err, NULL));
 		EVP_MD_CTX_free(ctx);
 		return false;
 	}
@@ -247,27 +156,6 @@ bool OSSLEDDSA::verify(PublicKey* publicKey, const ByteString& originalData,
 		return false;
 	}
 
-#if OPENSSL_VERSION_NUMBER >= 0x30200000L
-	bool preHash = false;
-	ByteString contextData;
-	if (mechanismParam != NULL && mechanismParam->isOfType(EDDSAMechanismParam::type))
-	{
-		EDDSAMechanismParam* eddsaParam = (EDDSAMechanismParam*) mechanismParam;
-		preHash = eddsaParam->prehash;
-		contextData = eddsaParam->contextData;
-	}
-#else
-	if (mechanismParam != NULL && mechanismParam->isOfType(EDDSAMechanismParam::type))
-	{
-		EDDSAMechanismParam* eddsaParam = (EDDSAMechanismParam*) mechanismParam;
-		if (eddsaParam->prehash || eddsaParam->contextData.size() > 0)
-		{
-			ERROR_MSG("EDDSA: Pre-hash and context data are not supported in OpenSSL < 3.2");
-			return false;
-		}
-	}
-#endif
-
 	// Perform the verify operation
 	size_t len = pk->getOrderLength();
 	if (len == 0)
@@ -283,21 +171,8 @@ bool OSSLEDDSA::verify(PublicKey* publicKey, const ByteString& originalData,
 	}
 	EVP_MD_CTX* ctx = EVP_MD_CTX_new();
 
-#if OPENSSL_VERSION_NUMBER >= 0x30200000L
-	OSSL_PARAM params[3];
-	if (!buildInstanceParams(params, pk->getOrderLength(), preHash, contextData, "Verifying"))
+	if (!initDigest(ctx, pkey, pk->getOrderLength(), mechanismParam, false))
 	{
-		EVP_MD_CTX_free(ctx);
-		return false;
-	}
-
-	if (!EVP_DigestVerifyInit_ex(ctx, NULL, NULL, NULL, NULL, pkey, params))
-#else
-	if (!EVP_DigestVerifyInit(ctx, NULL, NULL, NULL, pkey))
-#endif
-	{
-		long err = ERR_get_error();
-		ERROR_MSG("EDDSA verify init failed (0x%08X): %s", err, ERR_error_string(err, NULL));
 		EVP_MD_CTX_free(ctx);
 		return false;
 	}

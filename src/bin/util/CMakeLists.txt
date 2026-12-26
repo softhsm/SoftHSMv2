@@ -17,9 +17,12 @@ set(SOURCES softhsm2-util.cpp
             )
 
 if(WITH_OPENSSL)
-    list(APPEND SOURCES softhsm2-util-ossl.cpp
-                        ${PROJECT_SOURCE_DIR}/../../lib/crypto/OSSLComp.cpp
-                        )
+    list(APPEND SOURCES softhsm2-util-ossl.cpp)
+    if(WITH_OPENSSL_BACKEND STREQUAL "v3")
+        list(APPEND SOURCES softhsm2-util-ossl-provider.cpp)
+    else()
+        list(APPEND SOURCES softhsm2-util-ossl-classic.cpp)
+    endif()
 endif(WITH_OPENSSL)
 
 if(WITH_BOTAN)

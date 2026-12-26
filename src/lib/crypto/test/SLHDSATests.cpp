@@ -20,6 +20,8 @@
 #include "AsymmetricKeyPair.h"
 #include "AsymmetricAlgorithm.h"
 #ifdef WITH_SLH_DSA
+// testHedgeRngFailure makes the RNG fail with the deprecated RAND_METHOD
+#define OPENSSL_SUPPRESS_DEPRECATED
 #include "SLHDSAMechanismParam.h"
 #include "SLHDSAParameters.h"
 #include "SLHDSAPublicKey.h"

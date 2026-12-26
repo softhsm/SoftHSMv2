@@ -25,64 +25,98 @@
  */
 
 /*****************************************************************************
- OSSLDSAPublicKey.cpp
+ OSSLDHPublicKey.cpp
 
- OpenSSL DSA public key class
+ OpenSSL Diffie-Hellman public key class
  *****************************************************************************/
 
 #include "config.h"
 #include "log.h"
-#include "OSSLDSAPublicKey.h"
 #include "OSSLComp.h"
+#include "OSSLDHPublicKey.h"
 #include "OSSLUtil.h"
 #include <openssl/bn.h>
-#ifdef WITH_FIPS
-#include <openssl/fips.h>
-#endif
+#include <openssl/dh.h>
 #include <string.h>
 
+// The type
+/*static*/ const char* OSSLDHPublicKey::type = "OpenSSL DH Public Key";
+
 // Constructors
-OSSLDSAPublicKey::OSSLDSAPublicKey()
+OSSLDHPublicKey::OSSLDHPublicKey()
 {
-	dsa = NULL;
+	dh = NULL;
 }
 
-OSSLDSAPublicKey::OSSLDSAPublicKey(const DSA* inDSA)
+// Check if the key is of the given type
+bool OSSLDHPublicKey::isOfType(const char* inType)
 {
-	dsa = NULL;
+	return !strcmp(type, inType);
+}
 
-	setFromOSSL(inDSA);
+OSSLDHPublicKey::OSSLDHPublicKey(
+	const EVP_PKEY* inDH
+)
+{
+	dh = NULL;
+
+	setFromOSSL(inDH);
 }
 
 // Destructor
-OSSLDSAPublicKey::~OSSLDSAPublicKey()
+OSSLDHPublicKey::~OSSLDHPublicKey()
 {
-	DSA_free(dsa);
+	resetOSSLKey();
 }
 
-// The type
-/*static*/ const char* OSSLDSAPublicKey::type = "OpenSSL DSA Public Key";
+
+// Setters for the DH public key components
+void OSSLDHPublicKey::setP(const ByteString& inP)
+{
+	DHPublicKey::setP(inP);
+
+	resetOSSLKey();
+}
+
+void OSSLDHPublicKey::setG(const ByteString& inG)
+{
+	DHPublicKey::setG(inG);
+
+	resetOSSLKey();
+}
+
+void OSSLDHPublicKey::setY(const ByteString& inY)
+{
+	DHPublicKey::setY(inY);
+
+	resetOSSLKey();
+}
+
+// Retrieve the OpenSSL representation of the key
+EVP_PKEY* OSSLDHPublicKey::getOSSLKey()
+{
+	if (dh == NULL) createOSSLKey();
+
+	return dh;
+}
 
 // Set from OpenSSL representation
-void OSSLDSAPublicKey::setFromOSSL(const DSA* inDSA)
+void OSSLDHPublicKey::setFromOSSL(const EVP_PKEY* inPKEY)
 {
+	const DH* inDH = EVP_PKEY_get0_DH(const_cast<EVP_PKEY*>(inPKEY));
+	if (inDH == NULL) return;
+
 	const BIGNUM* bn_p = NULL;
-	const BIGNUM* bn_q = NULL;
 	const BIGNUM* bn_g = NULL;
 	const BIGNUM* bn_pub_key = NULL;
 
-	DSA_get0_pqg(inDSA, &bn_p, &bn_q, &bn_g);
-	DSA_get0_key(inDSA, &bn_pub_key, NULL);
+	DH_get0_pqg(inDH, &bn_p, NULL, &bn_g);
+	DH_get0_key(inDH, &bn_pub_key, NULL);
 
 	if (bn_p)
 	{
 		ByteString inP = OSSL::bn2ByteString(bn_p);
 		setP(inP);
-	}
-	if (bn_q)
-	{
-		ByteString inQ = OSSL::bn2ByteString(bn_q);
-		setQ(inQ);
 	}
 	if (bn_g)
 	{
@@ -96,98 +130,47 @@ void OSSLDSAPublicKey::setFromOSSL(const DSA* inDSA)
 	}
 }
 
-// Check if the key is of the given type
-bool OSSLDSAPublicKey::isOfType(const char* inType)
+void OSSLDHPublicKey::resetOSSLKey()
 {
-	return !strcmp(type, inType);
-}
-
-// Setters for the DSA public key components
-void OSSLDSAPublicKey::setP(const ByteString& inP)
-{
-	DSAPublicKey::setP(inP);
-
-	if (dsa)
-	{
-		DSA_free(dsa);
-		dsa = NULL;
-	}
-}
-
-void OSSLDSAPublicKey::setQ(const ByteString& inQ)
-{
-	DSAPublicKey::setQ(inQ);
-
-	if (dsa)
-	{
-		DSA_free(dsa);
-		dsa = NULL;
-	}
-}
-
-void OSSLDSAPublicKey::setG(const ByteString& inG)
-{
-	DSAPublicKey::setG(inG);
-
-	if (dsa)
-	{
-		DSA_free(dsa);
-		dsa = NULL;
-	}
-}
-
-void OSSLDSAPublicKey::setY(const ByteString& inY)
-{
-	DSAPublicKey::setY(inY);
-
-	if (dsa)
-	{
-		DSA_free(dsa);
-		dsa = NULL;
-	}
-}
-
-// Retrieve the OpenSSL representation of the key
-DSA* OSSLDSAPublicKey::getOSSLKey()
-{
-	if (dsa == NULL) createOSSLKey();
-
-	return dsa;
+	EVP_PKEY_free(dh);
+	dh = NULL;
 }
 
 // Create the OpenSSL representation of the key
-void OSSLDSAPublicKey::createOSSLKey()
+void OSSLDHPublicKey::createOSSLKey()
 {
-	if (dsa != NULL) return;
+	if (dh != NULL) return;
 
-	dsa = DSA_new();
-	if (dsa == NULL)
+	DH* key = DH_new();
+	if (key == NULL)
 	{
-		ERROR_MSG("Could not create DSA object");
+		ERROR_MSG("Could not create DH object");
 		return;
 	}
 
 	// Use the OpenSSL implementation and not any engine
-#if OPENSSL_VERSION_NUMBER < 0x10100000L || defined(LIBRESSL_VERSION_NUMBER)
-
-#ifdef WITH_FIPS
-	if (FIPS_mode())
-		DSA_set_method(dsa, FIPS_dsa_openssl());
-	else
-		DSA_set_method(dsa, DSA_OpenSSL());
-#else
-	DSA_set_method(dsa, DSA_OpenSSL());
-#endif
-
-#else
-	DSA_set_method(dsa, DSA_OpenSSL());
-#endif
+	OSSL::useBuiltinMethod(key);
 
 	BIGNUM* bn_p = OSSL::byteString2bn(p);
-	BIGNUM* bn_q = OSSL::byteString2bn(q);
 	BIGNUM* bn_g = OSSL::byteString2bn(g);
 	BIGNUM* bn_pub_key = OSSL::byteString2bn(y);
 
-	DSA_set0_pqg(dsa, bn_p, bn_q, bn_g);
-	DSA_set0_key(dsa, bn_pub_key, NULL);
+	if (bn_p == NULL || bn_g == NULL || bn_pub_key == NULL)
+	{
+		ERROR_MSG("Could not create the DH public key object");
+		BN_free(bn_p);
+		BN_free(bn_g);
+		BN_free(bn_pub_key);
+		DH_free(key);
+		return;
+	}
+
+	DH_set0_pqg(key, bn_p, NULL, bn_g);
+	DH_set0_key(key, bn_pub_key, NULL);
+
+	dh = OSSL::newPKey(key);
+	if (dh == NULL)
+	{
+		ERROR_MSG("Could not create the DH public key object");
+	}
 }

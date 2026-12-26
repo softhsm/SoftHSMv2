@@ -36,15 +36,7 @@
 #include "OSSLRSAPrivateKey.h"
 #include "OSSLUtil.h"
 #include <openssl/bn.h>
-#include <openssl/x509.h>
-#if OPENSSL_VERSION_NUMBER >= 0x30000000L
-#include <openssl/param_build.h>
-#else
 #include <openssl/rsa.h>
-#endif
-#ifdef WITH_FIPS
-#include <openssl/fips.h>
-#endif
 #include <string.h>
 
 // Constructors
@@ -76,66 +68,7 @@ void OSSLRSAPrivateKey::setFromOSSL(const EVP_PKEY* inRSA)
 	{
 		ERROR_MSG("Null RSA key");
 		return;
-	}  
-#if OPENSSL_VERSION_NUMBER >= 0x30000000L
-	BIGNUM* bn_p = NULL;
-	BIGNUM* bn_q = NULL;
-	BIGNUM* bn_dmp1 = NULL;
-	BIGNUM* bn_dmq1 = NULL;
-	BIGNUM* bn_iqmp = NULL;
-	BIGNUM* bn_n = NULL;
-	BIGNUM* bn_e = NULL;
-	BIGNUM* bn_d = NULL;
-
-	EVP_PKEY_get_bn_param(inRSA, "rsa-factor1", &bn_p);
-	EVP_PKEY_get_bn_param(inRSA, "rsa-factor2", &bn_q);
-	EVP_PKEY_get_bn_param(inRSA, "rsa-exponent1", &bn_dmp1);
-	EVP_PKEY_get_bn_param(inRSA, "rsa-exponent2", &bn_dmq1);
-	EVP_PKEY_get_bn_param(inRSA, "rsa-coefficient1", &bn_iqmp);
-	EVP_PKEY_get_bn_param(inRSA, "n", &bn_n);
-	EVP_PKEY_get_bn_param(inRSA, "e", &bn_e);
-	EVP_PKEY_get_bn_param(inRSA, "d", &bn_d);
-	if (bn_p)
-	{
-		setP(OSSL::bn2ByteString(bn_p));
-		BN_free(bn_p);
 	}
-	if (bn_q)
-	{
-		setQ(OSSL::bn2ByteString(bn_q));
-		BN_free(bn_q);
-	}
-	if (bn_dmp1)
-	{
-		setDP1(OSSL::bn2ByteString(bn_dmp1));
-		BN_free(bn_dmp1);
-	}
-	if (bn_dmq1)
-	{
-		setDQ1(OSSL::bn2ByteString(bn_dmq1));
-		BN_free(bn_dmq1);
-	}
-	if (bn_iqmp)
-	{
-		setPQ(OSSL::bn2ByteString(bn_iqmp));
-		BN_free(bn_iqmp);
-	}
-	if (bn_n)
-	{
-		setN(OSSL::bn2ByteString(bn_n));
-		BN_free(bn_n);
-	}
-	if (bn_e)
-	{
-		setE(OSSL::bn2ByteString(bn_e));
-		BN_free(bn_e);
-	}
-	if (bn_d)
-	{
-		setD(OSSL::bn2ByteString(bn_d));
-		BN_free(bn_d);
-	}
-#else
 	const BIGNUM* bn_p = NULL;
 	const BIGNUM* bn_q = NULL;
 	const BIGNUM* bn_dmp1 = NULL;
@@ -183,7 +116,6 @@ void OSSLRSAPrivateKey::setFromOSSL(const EVP_PKEY* inRSA)
 	{
 		setD(OSSL::bn2ByteString(bn_d));
 	}
-#endif
 }
 
 // Check if the key is of the given type
@@ -284,44 +216,14 @@ void OSSLRSAPrivateKey::setE(const ByteString& inE)
 // Encode into PKCS#8 DER
 ByteString OSSLRSAPrivateKey::PKCS8Encode()
 {
-	ByteString der;
-
-	if (rsa == NULL)
-		createOSSLKey();
-	if (rsa == NULL)
-		return der;
-	PKCS8_PRIV_KEY_INFO* p8inf = EVP_PKEY2PKCS8(rsa);
-	if (p8inf == NULL)
-		return der;
-	int len = i2d_PKCS8_PRIV_KEY_INFO(p8inf, NULL);
-	if (len < 0)
-	{
-		PKCS8_PRIV_KEY_INFO_free(p8inf);
-		return der;
-	}
-	der.resize(len);
-	unsigned char* priv = &der[0];
-	int len2 = i2d_PKCS8_PRIV_KEY_INFO(p8inf, &priv);
-	PKCS8_PRIV_KEY_INFO_free(p8inf);
-	if (len2 != len)
-		der.wipe();
-	return der;
+	return OSSL::pkcs8Encode(getOSSLKey());
 }
 
 // Decode from PKCS#8 BER
 bool OSSLRSAPrivateKey::PKCS8Decode(const ByteString& ber)
 {
-	int len = ber.size();
-	if (len <= 0)
-		return false;
-	const unsigned char* priv = ber.const_byte_str();
-	PKCS8_PRIV_KEY_INFO* p8 = d2i_PKCS8_PRIV_KEY_INFO(NULL, &priv, len);
-	if (p8 == NULL)
-		return false;
-	EVP_PKEY *pkey = EVP_PKCS82PKEY(p8);
-	PKCS8_PRIV_KEY_INFO_free(p8);
-	if (pkey == NULL)
-		return false;
+	EVP_PKEY* pkey = OSSL::pkcs8Decode(ber);
+	if (pkey == NULL) return false;
 	setFromOSSL(pkey);
 	EVP_PKEY_free(pkey);
 	return true;
@@ -351,113 +253,44 @@ void OSSLRSAPrivateKey::createOSSLKey()
 	BIGNUM* bn_d = OSSL::byteString2bn(d);
 	BIGNUM* bn_e = OSSL::byteString2bn(e);
 
-#if OPENSSL_VERSION_NUMBER >= 0x30000000L
-	OSSL_PARAM_BLD* param_bld = OSSL_PARAM_BLD_new();
-	OSSL_PARAM* params = NULL;
-	bool bBuildErr = false;
-	if ((param_bld == NULL) ||
-		(bn_n == NULL) ||
-		(bn_e == NULL) ||
-		(bn_d == NULL) ||
-		(OSSL_PARAM_BLD_push_BN(param_bld, "n", bn_n) <= 0) ||
-		(OSSL_PARAM_BLD_push_BN(param_bld, "e", bn_e) <= 0) ||
-		(OSSL_PARAM_BLD_push_BN(param_bld, "d", bn_d) <= 0))
-	{
-		bBuildErr = true;
-	}
-	if ((!bBuildErr) && (bn_p != NULL))
-		bBuildErr |= (OSSL_PARAM_BLD_push_BN(param_bld, "rsa-factor1", bn_p) <= 0);
-	if ((!bBuildErr) && (bn_q != NULL))
-		bBuildErr |= (OSSL_PARAM_BLD_push_BN(param_bld, "rsa-factor2", bn_q) <= 0);
-	if ((!bBuildErr) && (bn_dmp1 != NULL))
-		bBuildErr |= (OSSL_PARAM_BLD_push_BN(param_bld, "rsa-exponent1", bn_dmp1) <= 0);
-	if ((!bBuildErr) && (bn_dmq1 != NULL))
-		bBuildErr |= (OSSL_PARAM_BLD_push_BN(param_bld, "rsa-exponent2", bn_dmq1) <= 0);
-	if ((!bBuildErr) && (bn_iqmp != NULL))
-		bBuildErr |= (OSSL_PARAM_BLD_push_BN(param_bld, "rsa-coefficient1", bn_iqmp) <= 0);
+	// The private exponent can only be left out with all the other values
+	bool crt = bn_p != NULL && bn_q != NULL &&
+		   bn_dmp1 != NULL && bn_dmq1 != NULL && bn_iqmp != NULL;
 
-	if (!bBuildErr)
-		params = OSSL_PARAM_BLD_to_param(param_bld);
-	OSSL_PARAM_BLD_free(param_bld);
-	BN_free(bn_n);
-	BN_free(bn_e);
-	BN_free(bn_d);
-	BN_free(bn_p);
-	BN_free(bn_q);
-	BN_free(bn_dmp1);
-	BN_free(bn_dmq1);
-	BN_free(bn_iqmp);
-	if ((bBuildErr) || (params == NULL))
-	{
-		ERROR_MSG("Could not build RSA key parameters");
-		return;
-	}
-	EVP_PKEY_CTX* ctx = EVP_PKEY_CTX_new_from_name(NULL, "RSA", NULL);
-	if (ctx == NULL)
-	{
-		ERROR_MSG("Could not create RSA key creation context");
-		OSSL_PARAM_free(params);
-		return;
-	}
-	if ((EVP_PKEY_fromdata_init(ctx) <= 0) ||
-		(EVP_PKEY_fromdata(ctx, &rsa, EVP_PKEY_KEYPAIR, params) <= 0))
-	{
-		ERROR_MSG("Could not create RSA key object");
-		OSSL_PARAM_free(params);
-		EVP_PKEY_CTX_free(ctx);
-		rsa = NULL;
-		return;
-	}
-	OSSL_PARAM_free(params);
-	EVP_PKEY_CTX_free(ctx);
-
-#else
 	RSA* rsa1 = RSA_new();
-	if (rsa1 == NULL)
+	if (rsa1 == NULL || bn_n == NULL || bn_e == NULL || (bn_d == NULL && !crt))
 	{
 		BN_free(bn_n);
 		BN_free(bn_e);
-		BN_free(bn_d);
-		BN_free(bn_p);
-		BN_free(bn_q);
-		BN_free(bn_dmp1);
-		BN_free(bn_dmq1);
-		BN_free(bn_iqmp);
+		BN_clear_free(bn_d);
+		BN_clear_free(bn_p);
+		BN_clear_free(bn_q);
+		BN_clear_free(bn_dmp1);
+		BN_clear_free(bn_dmq1);
+		BN_clear_free(bn_iqmp);
+		RSA_free(rsa1);
 		ERROR_MSG("Could not build RSA object");
 		return;
 	}
-#if OPENSSL_VERSION_NUMBER < 0x10100000L || defined(LIBRESSL_VERSION_NUMBER)
 	// Use the OpenSSL implementation and not any engine
-
-#ifdef WITH_FIPS
-	if (FIPS_mode())
-		RSA_set_method(rsa1, FIPS_rsa_pkcs1_ssleay());
-	else
-		RSA_set_method(rsa1, RSA_PKCS1_SSLeay());
-#else
-	RSA_set_method(rsa1, RSA_PKCS1_SSLeay());
-#endif
-
-#else
-	RSA_set_method(rsa1, RSA_PKCS1_OpenSSL());
-#endif
-	RSA_set0_factors(rsa1, bn_p, bn_q);
-	RSA_set0_crt_params(rsa1, bn_dmp1, bn_dmq1, bn_iqmp);
+	OSSL::useBuiltinMethod(rsa1);
 	RSA_set0_key(rsa1, bn_n, bn_e, bn_d);
-	rsa = EVP_PKEY_new();
+
+	// The factors and the CRT values are only taken as complete sets
+	if (!RSA_set0_factors(rsa1, bn_p, bn_q))
+	{
+		BN_clear_free(bn_p);
+		BN_clear_free(bn_q);
+	}
+	if (!RSA_set0_crt_params(rsa1, bn_dmp1, bn_dmq1, bn_iqmp))
+	{
+		BN_clear_free(bn_dmp1);
+		BN_clear_free(bn_dmq1);
+		BN_clear_free(bn_iqmp);
+	}
+	rsa = OSSL::newPKey(rsa1);
 	if (rsa == NULL)
 	{
 		ERROR_MSG("Could not build RSA PKEY");
-		RSA_free(rsa1);
-		return;
 	}
-	if (EVP_PKEY_assign_RSA(rsa, rsa1) <= 0)
-	{
-		ERROR_MSG("Could not assign RSA PKEY");
-		RSA_free(rsa1);
-		EVP_PKEY_free(rsa);
-		rsa = NULL;
-		return;
-	}
-#endif
 }

@@ -36,6 +36,7 @@
 #include "config.h"
 #include "ByteString.h"
 #include <openssl/bn.h>
+#include <openssl/evp.h>
 #ifdef WITH_ECC
 #include <openssl/ec.h>
 #endif
@@ -51,6 +52,23 @@ namespace OSSL
 	// Convert a ByteString to an OpenSSL BIGNUM
 	BIGNUM* byteString2bn(const ByteString& byteString);
 
+	// Encode a private key into PKCS#8 DER, empty on failure
+	ByteString pkcs8Encode(EVP_PKEY* pkey);
+
+	// Decode a private key from PKCS#8 BER, NULL on failure
+	EVP_PKEY* pkcs8Decode(const ByteString& ber);
+
+	// Sign a hash with a DSA or ECDSA key, the signature is the two values
+	// padded to partLen bytes each
+	bool signHash(EVP_PKEY* pkey, const ByteString& hash, size_t partLen, ByteString& signature);
+
+	// Verify such a signature of a hash
+	bool verifyHash(EVP_PKEY* pkey, const ByteString& hash, const ByteString& signature);
+
+	// Derive the shared secret, with leading zeros or cut to size bytes.
+	// With the size 0 it is a DH secret, which is as long as the prime.
+	bool deriveSecret(EVP_PKEY* privateKey, EVP_PKEY* publicKey, size_t size, ByteString& secret);
+
 #ifdef WITH_ECC
 	// Convert an OpenSSL EC GROUP to a ByteString
 	ByteString grp2ByteString(const EC_GROUP* grp);
@@ -63,6 +81,9 @@ namespace OSSL
 
 	// Convert a ByteString to an OpenSSL EC POINT in the given EC GROUP
 	EC_POINT* byteString2pt(const ByteString& byteString, const EC_GROUP* grp);
+
+	// Get the length of the order of the DER encoded curve in bytes
+	unsigned long getECOrderLength(const ByteString& ec);
 #endif
 
 #ifdef WITH_EDDSA

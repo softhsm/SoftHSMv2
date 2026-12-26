@@ -35,8 +35,7 @@
 
 #include "config.h"
 #include "ECPrivateKey.h"
-#include <openssl/bn.h>
-#include <openssl/ec.h>
+#include <openssl/evp.h>
 
 class OSSLECPrivateKey : public ECPrivateKey
 {
@@ -44,7 +43,7 @@ public:
 	// Constructors
 	OSSLECPrivateKey();
 
-	OSSLECPrivateKey(const EC_KEY* inECKEY);
+	OSSLECPrivateKey(const EVP_PKEY* inECKEY);
 
 	// Destructor
 	virtual ~OSSLECPrivateKey();
@@ -71,15 +70,23 @@ public:
 	virtual bool PKCS8Decode(const ByteString& ber);
 
 	// Set from OpenSSL representation
-	virtual void setFromOSSL(const EC_KEY* inECKEY);
+	virtual void setFromOSSL(const EVP_PKEY* inECKEY);
 
 	// Retrieve the OpenSSL representation of the key
-	EC_KEY* getOSSLKey();
+	EVP_PKEY* getOSSLKey();
 
 private:
 	// The internal OpenSSL representation
-	EC_KEY* eckey;
+	EVP_PKEY* eckey;
+
+	// The base point order length of the curve
+	unsigned long orderLength;
+
+	// Reset the OpenSSL representation of the key
+	void resetOSSLKey();
+
+	// Create the OpenSSL representation of the key
+	void createOSSLKey();
 };
 
 #endif // !_SOFTHSM_V2_OSSLECPRIVATEKEY_H
-
