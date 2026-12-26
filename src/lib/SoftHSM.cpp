@@ -9661,14 +9661,15 @@ CK_RV SoftHSM::C_EncapsulateKey
 		return CKR_GENERAL_ERROR;
 	}
 
-	if (pCipherText == NULL_PTR)
+	// Return the required length if the caller asks for it or if the buffer is too small
+	unsigned long ctLen = ((MLKEMPublicKey*)publicKey)->getOutputLength();
+	if (pCipherText == NULL_PTR || *pulCipherTextLen < ctLen)
 	{
-		unsigned long ctLen = ((MLKEMPublicKey*)publicKey)->getOutputLength();
 		cipher->recyclePublicKey(publicKey);
 		CryptoFactory::i()->recycleAsymmetricAlgorithm(cipher);
 		if (ctLen == 0) return CKR_GENERAL_ERROR;
 		*pulCipherTextLen = ctLen;
-		return CKR_OK;
+		return (pCipherText == NULL_PTR) ? CKR_OK : CKR_BUFFER_TOO_SMALL;
 	}
 
 	SymmetricKey *secret = NULL;
