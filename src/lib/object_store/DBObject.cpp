@@ -1414,22 +1414,37 @@ bool DBObject::isValid()
 // N.B.: Starting a transaction locks the object!
 bool DBObject::startTransaction(Access access)
 {
+	DB::Connection *connection;
+	{
+		MutexLocker lock(_mutex);
+
+		if (_connection == NULL)
+		{
+			ERROR_MSG("Object is not connected to the database.");
+			return false;
+		}
+
+		if (_transaction)
+		{
+			ERROR_MSG("Transaction is already active.");
+			return false;
+		}
+
+		connection = _connection;
+	}
+
+	// Wait without holding _mutex, the thread with the open transaction may need this object
+	if (!connection->lockTransaction())
+		return false;
+
 	MutexLocker lock(_mutex);
 
 	if (_connection == NULL)
 	{
+		connection->unlockTransaction();
 		ERROR_MSG("Object is not connected to the database.");
 		return false;
 	}
-
-	if (_transaction)
-	{
-		ERROR_MSG("Transaction is already active.");
-		return false;
-	}
-
-	if (!_connection->lockTransaction())
-		return false;
 
 	if (_connection->inTransaction())
 	{
@@ -1476,6 +1491,8 @@ bool DBObject::commitTransaction()
 	if (!_connection->commitTransaction())
 	{
 		_connection->rollbackTransaction();
+		for (std::map<CK_ATTRIBUTE_TYPE,OSAttribute*>::iterator it = _transaction->begin(); it!=_transaction->end(); ++it)
+			delete it->second;
 		delete _transaction;
 		_transaction = NULL;
 		_connection->unlockTransaction();
@@ -1513,16 +1530,20 @@ bool DBObject::abortTransaction()
 		return false;
 	}
 
-	// Forget the atributes that were set during the transaction.
-	if (_transaction)
+	// A failed start or commit has already released the connection.
+	if (_transaction == NULL)
 	{
-		for (std::map<CK_ATTRIBUTE_TYPE,OSAttribute*>::iterator it = _transaction->begin(); it!=_transaction->end(); ++it) {
-			delete it->second;
-			it->second = NULL;
-		}
-		delete _transaction;
-		_transaction = NULL;
+		ERROR_MSG("No transaction active.");
+		return false;
 	}
+
+	// Forget the atributes that were set during the transaction.
+	for (std::map<CK_ATTRIBUTE_TYPE,OSAttribute*>::iterator it = _transaction->begin(); it!=_transaction->end(); ++it) {
+		delete it->second;
+		it->second = NULL;
+	}
+	delete _transaction;
+	_transaction = NULL;
 
 	bool done = _connection->rollbackTransaction();
 	_connection->unlockTransaction();

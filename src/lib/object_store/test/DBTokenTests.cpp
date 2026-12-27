@@ -57,16 +57,15 @@ CPPUNIT_TEST_SUITE_REGISTRATION(test_a_dbtoken);
 struct DBTokenReadThread
 {
 	OSObject *object;
-	pthread_barrier_t *barrier;
+	OSObject *other;
 	bool failed;
 };
 
 static void *read_dbtoken_object(void *data)
 {
 	DBTokenReadThread *thread = static_cast<DBTokenReadThread *>(data);
-	for (unsigned int i = 0; i < 5; ++i)
+	for (unsigned int i = 0; i < 20; ++i)
 	{
-		pthread_barrier_wait(thread->barrier);
 		if (!thread->object->startTransaction(OSObject::ReadOnly))
 		{
 			thread->failed = true;
@@ -75,6 +74,8 @@ static void *read_dbtoken_object(void *data)
 		// Keep the transaction open, so that the threads overlap
 		usleep(1000);
 		if (!thread->object->attributeExists(CKA_ID)) thread->failed = true;
+		// Another thread is waiting to start a transaction on this one
+		if (!thread->other->attributeExists(CKA_ID)) thread->failed = true;
 		if (!thread->object->commitTransaction()) thread->failed = true;
 	}
 	return NULL;
@@ -500,8 +501,6 @@ void test_a_dbtoken::support_concurrent_object_reads()
 	const unsigned int threadCount = 8;
 	pthread_t threads[threadCount];
 	DBTokenReadThread reads[threadCount];
-	pthread_barrier_t barrier;
-	CPPUNIT_ASSERT_EQUAL(0, pthread_barrier_init(&barrier, NULL, threadCount));
 	for (unsigned int i = 0; i < threadCount; ++i)
 	{
 		reads[i].object = token.createObject();
@@ -510,9 +509,10 @@ void test_a_dbtoken::support_concurrent_object_reads()
 		CPPUNIT_ASSERT(reads[i].object->startTransaction(OSObject::ReadWrite));
 		CPPUNIT_ASSERT(reads[i].object->setAttribute(CKA_ID, id));
 		CPPUNIT_ASSERT(reads[i].object->commitTransaction());
-		reads[i].barrier = &barrier;
 		reads[i].failed = false;
 	}
+	for (unsigned int i = 0; i < threadCount; ++i)
+		reads[i].other = reads[(i + 1) % threadCount].object;
 
 	for (unsigned int i = 0; i < threadCount; ++i)
 		CPPUNIT_ASSERT_EQUAL(0, pthread_create(&threads[i], NULL, read_dbtoken_object, &reads[i]));
@@ -520,7 +520,6 @@ void test_a_dbtoken::support_concurrent_object_reads()
 		CPPUNIT_ASSERT_EQUAL(0, pthread_join(threads[i], NULL));
 	for (unsigned int i = 0; i < threadCount; ++i)
 		CPPUNIT_ASSERT(!reads[i].failed);
-	CPPUNIT_ASSERT_EQUAL(0, pthread_barrier_destroy(&barrier));
 }
 #endif
 
