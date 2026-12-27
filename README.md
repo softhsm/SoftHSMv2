@@ -3,9 +3,6 @@
 SoftHSM started as part of the OpenDNSSEC project. Today it's a standalone
 project.
 
-[![Travis Build Status](https://api.travis-ci.org/opendnssec/SoftHSMv2.png)](https://travis-ci.org/opendnssec/SoftHSMv2)
-[![AppVeyor Build Status](https://ci.appveyor.com/api/projects/status/github/opendnssec/SoftHSMv2?svg=true)](https://ci.appveyor.com/project/opendnssec/softhsmv2)
-
 ## Introduction
 
 OpenDNSSEC handles and stores its cryptographic keys via the PKCS#11 interface.
@@ -26,46 +23,54 @@ because of the PKCS#11 interface.
 
 ## Developers
 
+Original developers:
+
 - Rickard Bellgrim (Knowit Secure AB, www.knowitgroup.com)
 - Francis Dupont (ISC, www.isc.org)
 - René Post (XPT Software and Consulting, www.xpt.nl)
 - Roland van Rijswijk (SURFnet bv, www.surfnet.nl)
 
+Current maintainers:
+
+- Antoine Lochet
+- Jakob Schlyter
+- Jakub Zelenka
+
 ## Dependencies
 
 SoftHSM depends on a cryptographic library, which is selected with
---with-crypto-backend:
+`--with-crypto-backend`:
 
-- openssl: OpenSSL 1.1.1 or later, LibreSSL 3.9.0 or later, or AWS-LC (the
+- `openssl`: OpenSSL 1.1.1 or later, LibreSSL 3.9.0 or later, or AWS-LC (the
   default)
-- botan: Botan 2.11.0 or later
+- `botan`: Botan 2.11.0 or later
 
-The openssl backend has an implementation for each of its libraries and
+The `openssl` backend has an implementation for each of its libraries and
 takes the one that fits the library it finds. A suffix selects one instead:
 
-- openssl-v3: OpenSSL 3.0.0 or later
-- openssl-v1: OpenSSL 1.1.1. It also builds with OpenSSL 3, where it keeps
+- `openssl-v3`: OpenSSL 3.0.0 or later
+- `openssl-v1`: OpenSSL 1.1.1. It also builds with OpenSSL 3, where it keeps
   using the API that OpenSSL 3.0 deprecated. Select it there for applications
   that use SoftHSM through an OpenSSL engine, such as the one of libp11
-- openssl-libressl: LibreSSL 3.9.0 or later
-- openssl-awslc: AWS-LC
+- `openssl-libressl`: LibreSSL 3.9.0 or later
+- `openssl-awslc`: AWS-LC
 
 They do not support the same set of algorithms. ML-DSA, SLH-DSA and ML-KEM
-need openssl-v3 and OpenSSL 3.5, GOST needs openssl-v1 or the botan backend.
+need `openssl-v3` and OpenSSL 3.5, GOST needs `openssl-v1` or the `botan` backend.
 
 The GNU Autotools (Autoconf, Automake, Libtool) are also required for building
 the software. It is also recommended to install pkg-config so that the
 configure script can find the installed software.
 
 There is a migration tool for converting token databases from SoftHSMv1 into
-the new type of tokens. If this tool is built (--with-migrate), then SQLite3
+the new type of tokens. If this tool is built (`--with-migrate`), then SQLite3
 is required (>= 3.4.2).
 
 SQLite3 is also required if building with the database object store
-(--with-objectstore-backend-db).
+(`--with-objectstore-backend-db`).
 
 To install SoftHSM as a PKCS#11 module on the system, please install
-libp11-kit-dev.
+`libp11-kit-dev`.
 
 The unit tests requires CppUnit.
 
@@ -76,89 +81,87 @@ The unit tests requires CppUnit.
 If the code is downloaded directly from the code repository, you have to
 prepare the configuration scripts before continuing.
 
-1. You need to install automake, autoconf, libtool, libtool-ltdl-devel (RHEL/CentOS/Fedora), pkg-config.
-2. Run the command 'sh autogen.sh'
+1. You need to install `automake`, `autoconf`, `libtool`, `libtool-ltdl-devel` (RHEL/CentOS/Fedora), `pkg-config`.
+2. Run the command `sh autogen.sh`
 
 ### Configure
 
 Configure the installation/compilation scripts:
 
-	./configure
+    ./configure
 
 Options:
 
-	--disable-non-paged-memory
-				Disable non-paged memory for secure storage
-				(default enabled)
-	--enable-ecc		Enable support for ECC (default detect)
-	--enable-gost		Enable support for GOST (default detect)
-	--enable-eddsa		Enable support for EDDSA (default detect)
-	--enable-mldsa		Enable support for ML-DSA (default detect)
-	--enable-slhdsa		Enable support for SLH-DSA (default detect)
-	--enable-mlkem		Enable support for ML-KEM (default detect)
-	--enable-sha3		Enable support for SHA3 (default detect)
-	--disable-visibility	Disable hidden visibilty link mode [enabled]
-	--with-crypto-backend	Select crypto backend (openssl|openssl-v3|
-				openssl-v1|openssl-libressl|openssl-awslc|
-				botan)
-	--with-openssl=PATH	Specify prefix of path of OpenSSL, LibreSSL
-				or AWS-LC
-	--with-botan=PATH	Specify prefix of path of Botan
-	--with-migrate		Build the migration tool. Used when migrating
-				a SoftHSM v1 token database. Requires SQLite3
-	--with-objectstore-backend-db
-				Build with database object store (SQLite3)
-	--with-test-objectstore-backend=BACKEND
-				Object store backend that the tests run with,
-				file or db (default file)
-	--with-sqlite3=PATH	Specify prefix of path of SQLite3
-	--disable-p11-kit	Disable p11-kit integration (default enabled)
-	--with-p11-kit=PATH	Specify install path of the p11-kit module, will
-				override path given by pkg-config
+    --disable-non-paged-memory
+                            Disable non-paged memory for secure storage
+                            (default enabled)
+    --enable-ecc            Enable support for ECC (default detect)
+    --enable-gost           Enable support for GOST (default detect)
+    --enable-eddsa          Enable support for EDDSA (default detect)
+    --enable-mldsa          Enable support for ML-DSA (default detect)
+    --enable-slhdsa         Enable support for SLH-DSA (default detect)
+    --enable-mlkem          Enable support for ML-KEM (default detect)
+    --enable-sha3           Enable support for SHA3 (default detect)
+    --disable-visibility    Disable hidden visibilty link mode [enabled]
+    --with-crypto-backend   Select crypto backend (openssl|openssl-v3|
+                            openssl-v1|openssl-libressl|openssl-awslc|botan)
+    --with-openssl=PATH     Specify prefix of path of OpenSSL, LibreSSL or AWS-LC
+    --with-botan=PATH       Specify prefix of path of Botan
+    --with-migrate          Build the migration tool. Used when migrating a SoftHSM
+                            v1 token database. Requires SQLite3
+    --with-objectstore-backend-db
+                            Build with database object store (SQLite3)
+    --with-test-objectstore-backend=BACKEND
+                            Object store backend that the tests run with,
+                            file or db (default file)
+    --with-sqlite3=PATH     Specify prefix of path of SQLite3
+    --disable-p11-kit       Disable p11-kit integration (default enabled)
+    --with-p11-kit=PATH     Specify install path of the p11-kit module, will
+                            override path given by pkg-config
 
 For more options:
 
-	./configure --help
+    ./configure --help
 
 
 ### Compile
 
 Compile the source code using the following command:
 
-	make
+    make
 
 ### Unit tests
 
 Running the unit tests requires CppUnit.
 
-	make check
+    make check
 
 ### Install Library
 
 Install the library using the following command:
 
-	sudo make install
+    sudo make install
 
 ### Configure
 
-The default location of the config file is /etc/softhsm2.conf. This location
-can be changed by setting the SOFTHSM2\_CONF environment variable.
+The default location of the config file is `/etc/softhsm2.conf`. This location
+can be changed by setting the `SOFTHSM2_CONF` environment variable.
 
-	export SOFTHSM2_CONF=/home/user/config.file
+    export SOFTHSM2_CONF=/home/user/config.file
 
-Details on the configuration can be found through command "man softhsm2.conf".
+Details on the configuration can be found through command `man softhsm2.conf`.
 
 Create the token directory you defined in your config file:
 
-      mkdir <token_dir>
+    mkdir <token_dir>
 
 ### Initialize Tokens
 
-Use either softhsm2-util or the PKCS#11 interface. The SO PIN can e.g. be used
+Use either `softhsm2-util` or the PKCS#11 interface. The SO PIN can e.g. be used
 to re-initialize the token and the user PIN is handed out to the application so
 it can interact with the token.
 
-      softhsm2-util --init-token --slot 0 --label "My token 1"
+    softhsm2-util --init-token --slot 0 --label "My token 1"
 
 Type in SO PIN and user PIN. Once a token has been initialized, more slots will
 be added automatically with a new uninitialized token.
@@ -175,7 +178,7 @@ Link to this library and use the PKCS#11 interface.
 ## Backup
 
 All of the tokens and their objects are stored in the location given by
-softhsm2.conf. Backup can thus be done as a regular file copy.
+`softhsm2.conf`. Backup can thus be done as a regular file copy.
 
 
 ## Log information
