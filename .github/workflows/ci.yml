@@ -89,16 +89,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - version: "3.5.7"
-            sha256: "a8c0d28a529ca480f9f36cf5792e2cd21984552a3c8e4aa11a24aa31aeac98e8"
+          - version: "3.5.10"
+            sha256: "809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03"
             dir: /usr/local/openssl-3.5
-          - version: "4.0.1"
-            sha256: "2db3f3a0d6ea4b59e1f094ace2c8cd536dffb87cdc39084c5afa1e6f7f37dd09"
+          - version: "4.0.4"
+            sha256: "88224ea8adb1e1802465e2c9095decc7ab8b44b55b9bcf734745bfc2acfa4cd2"
             dir: /usr/local/openssl-4.0
           # Build the database object store and run the tests on it,
           # its code still has warnings
-          - version: "3.5.7"
-            sha256: "a8c0d28a529ca480f9f36cf5792e2cd21984552a3c8e4aa11a24aa31aeac98e8"
+          - version: "3.5.10"
+            sha256: "809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03"
             dir: /usr/local/openssl-3.5
             name-suffix: " and DB object store"
             configure-options: --with-objectstore-backend-db --with-test-objectstore-backend=db
