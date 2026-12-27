@@ -118,7 +118,8 @@ private:
 	Mutex* tokenMutex;
 
 	// Guards sdm. Taken after tokenMutex and never held while calling the
-	// object store: encrypt() and decrypt() are used in open transactions.
+	// object store: encrypt(), decrypt() and isSOLoggedIn() are used in open
+	// transactions.
 	Mutex* sdmMutex;
 };
 

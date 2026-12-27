@@ -97,8 +97,7 @@ bool Token::isInitialized()
 // Check if SO is logged in
 bool Token::isSOLoggedIn()
 {
-	// Lock access to the token
-	MutexLocker lock(tokenMutex);
+	MutexLocker lock(sdmMutex);
 
 	if (sdm == NULL) return false;
 
@@ -108,8 +107,7 @@ bool Token::isSOLoggedIn()
 // Check if user is logged in
 bool Token::isUserLoggedIn()
 {
-	// Lock access to the token
-	MutexLocker lock(tokenMutex);
+	MutexLocker lock(sdmMutex);
 
 	if (sdm == NULL) return false;
 

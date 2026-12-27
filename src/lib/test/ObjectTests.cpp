@@ -3527,18 +3527,23 @@ void ObjectTests::testAttributesAfterReload()
 }
 
 #ifndef _WIN32
-static void* readTokenInfo(void* slotID)
+CK_RV ObjectTests::readTokenInfo()
 {
 	CK_RV rv = CKR_OK;
 	for (int i = 0; i < 500 && rv == CKR_OK; ++i)
 	{
 		CK_TOKEN_INFO info;
-		rv = CRYPTOKI_F_PTR( C_GetTokenInfo(*(CK_SLOT_ID*)slotID, &info) );
+		rv = CRYPTOKI_F_PTR( C_GetTokenInfo(m_initializedTokenSlotID, &info) );
 	}
-	return (void*)rv;
+	return rv;
 }
 
-void ObjectTests::testCreatePrivateObjectsDuringTokenInfo()
+static void* readTokenInfoThread(void* tests)
+{
+	return (void*)static_cast<ObjectTests*>(tests)->readTokenInfo();
+}
+
+void ObjectTests::testCreateObjectsDuringTokenInfo()
 {
 	CK_C_INITIALIZE_ARGS initArgs = { NULL_PTR, NULL_PTR, NULL_PTR, NULL_PTR, CKF_OS_LOCKING_OK, NULL_PTR };
 	CK_SESSION_HANDLE hSession;
@@ -3555,12 +3560,39 @@ void ObjectTests::testCreatePrivateObjectsDuringTokenInfo()
 	rv = CRYPTOKI_F_PTR( C_Login(hSession, CKU_USER, m_userPin1, m_userPin1Length) );
 	CPPUNIT_ASSERT_EQUAL((CK_RV)CKR_OK, rv);
 
-	CPPUNIT_ASSERT_EQUAL(0, pthread_create(&thread, NULL, readTokenInfo, &m_initializedTokenSlotID));
+	// The attributes are encrypted
+	CPPUNIT_ASSERT_EQUAL(0, pthread_create(&thread, NULL, readTokenInfoThread, this));
 	CK_RV createResult = CKR_OK;
 	for (int i = 0; i < 50 && createResult == CKR_OK; ++i)
 		createResult = createDataObjectNormal(hSession, ON_TOKEN, IS_PRIVATE, hObject);
 	CPPUNIT_ASSERT_EQUAL(0, pthread_join(thread, &infoResult));
+	CPPUNIT_ASSERT_EQUAL((CK_RV)CKR_OK, createResult);
+	CPPUNIT_ASSERT_EQUAL((CK_RV)CKR_OK, (CK_RV)infoResult);
 
+	// CKA_TRUSTED checks that the SO is logged in
+	rv = CRYPTOKI_F_PTR( C_Logout(hSession) );
+	CPPUNIT_ASSERT_EQUAL((CK_RV)CKR_OK, rv);
+	rv = CRYPTOKI_F_PTR( C_Login(hSession, CKU_SO, m_soPin1, m_soPin1Length) );
+	CPPUNIT_ASSERT_EQUAL((CK_RV)CKR_OK, rv);
+
+	CK_OBJECT_CLASS objClass = CKO_CERTIFICATE;
+	CK_CERTIFICATE_TYPE certType = CKC_X_509;
+	CK_BBOOL bTrue = CK_TRUE;
+	CK_BBOOL bFalse = CK_FALSE;
+	CK_BYTE der[] = { 0x30, 0x00 };
+	CK_ATTRIBUTE trustedCert[] = {
+		{ CKA_CLASS, &objClass, sizeof(objClass) },
+		{ CKA_CERTIFICATE_TYPE, &certType, sizeof(certType) },
+		{ CKA_TOKEN, &bTrue, sizeof(bTrue) },
+		{ CKA_PRIVATE, &bFalse, sizeof(bFalse) },
+		{ CKA_TRUSTED, &bTrue, sizeof(bTrue) },
+		{ CKA_SUBJECT, der, sizeof(der) },
+		{ CKA_VALUE, der, sizeof(der) }
+	};
+	CPPUNIT_ASSERT_EQUAL(0, pthread_create(&thread, NULL, readTokenInfoThread, this));
+	for (int i = 0; i < 50 && createResult == CKR_OK; ++i)
+		createResult = CRYPTOKI_F_PTR( C_CreateObject(hSession, trustedCert, sizeof(trustedCert)/sizeof(CK_ATTRIBUTE), &hObject) );
+	CPPUNIT_ASSERT_EQUAL(0, pthread_join(thread, &infoResult));
 	CPPUNIT_ASSERT_EQUAL((CK_RV)CKR_OK, createResult);
 	CPPUNIT_ASSERT_EQUAL((CK_RV)CKR_OK, (CK_RV)infoResult);
 }

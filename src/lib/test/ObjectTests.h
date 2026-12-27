@@ -76,7 +76,7 @@ class ObjectTests : public TestsBase
 	CPPUNIT_TEST(testCreateSecretKey);
 	CPPUNIT_TEST(testAttributesAfterReload);
 #ifndef _WIN32
-	CPPUNIT_TEST(testCreatePrivateObjectsDuringTokenInfo);
+	CPPUNIT_TEST(testCreateObjectsDuringTokenInfo);
 #endif
 	CPPUNIT_TEST_SUITE_END();
 
@@ -113,7 +113,8 @@ public:
 	void testCreateSecretKey();
 	void testAttributesAfterReload();
 #ifndef _WIN32
-	void testCreatePrivateObjectsDuringTokenInfo();
+	void testCreateObjectsDuringTokenInfo();
+	CK_RV readTokenInfo();
 #endif
 
 protected:
