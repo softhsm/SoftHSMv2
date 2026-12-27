@@ -42,6 +42,7 @@ class DeriveTests : public TestsBase
 	CPPUNIT_TEST(testDhDerive);
 #ifdef WITH_ECC
 	CPPUNIT_TEST(testEcdsaDerive);
+	CPPUNIT_TEST(testEcdhDeriveRawLikeDer);
 #endif
 #ifdef WITH_EDDSA
 	CPPUNIT_TEST_PARAMETERIZED(testEddsaDerive, {"X25519", "X448"});
@@ -55,6 +56,7 @@ public:
 	void testDhDerive();
 #ifdef WITH_ECC
 	void testEcdsaDerive();
+	void testEcdhDeriveRawLikeDer();
 #endif
 #ifdef WITH_EDDSA
 	void testEddsaDerive(const char* alg);
