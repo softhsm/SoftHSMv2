@@ -438,13 +438,9 @@ CK_RV Token::createToken(ObjectStore* objectStore, ByteString& soPIN, CK_UTF8CHA
 			return CKR_GENERAL_ERROR;
 		}
 
-		// Verify SO PIN
-		bool loggedIn;
-		{
-			MutexLocker sdmLock(sdmMutex);
-			loggedIn = sdm->getSOPINBlob().size() == 0 || sdm->loginSO(soPIN);
-		}
-		if (!loggedIn)
+		// Verify SO PIN, without logging in the SO for other threads
+		SecureDataManager verifier(sdm->getSOPINBlob(), sdm->getUserPINBlob());
+		if (sdm->getSOPINBlob().size() > 0 && !verifier.loginSO(soPIN))
 		{
 			flags |= CKF_SO_PIN_COUNT_LOW;
 			token->setTokenFlags(flags);
