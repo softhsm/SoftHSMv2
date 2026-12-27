@@ -44,6 +44,7 @@
 Token::Token()
 {
 	tokenMutex = MutexFactory::i()->getMutex();
+	sdmMutex = MutexFactory::i()->getMutex();
 	logoutCount = 0;
 
 	token = NULL;
@@ -55,6 +56,7 @@ Token::Token()
 Token::Token(ObjectStoreToken* inToken)
 {
 	tokenMutex = MutexFactory::i()->getMutex();
+	sdmMutex = MutexFactory::i()->getMutex();
 	logoutCount = 0;
 
 	token = inToken;
@@ -71,6 +73,7 @@ Token::~Token()
 {
 	if (sdm != NULL) delete sdm;
 
+	MutexFactory::i()->recycleMutex(sdmMutex);
 	MutexFactory::i()->recycleMutex(tokenMutex);
 }
 
@@ -94,8 +97,7 @@ bool Token::isInitialized()
 // Check if SO is logged in
 bool Token::isSOLoggedIn()
 {
-	// Lock access to the token
-	MutexLocker lock(tokenMutex);
+	MutexLocker lock(sdmMutex);
 
 	if (sdm == NULL) return false;
 
@@ -105,8 +107,7 @@ bool Token::isSOLoggedIn()
 // Check if user is logged in
 bool Token::isUserLoggedIn()
 {
-	// Lock access to the token
-	MutexLocker lock(tokenMutex);
+	MutexLocker lock(sdmMutex);
 
 	if (sdm == NULL) return false;
 
@@ -137,7 +138,12 @@ CK_RV Token::loginSO(ByteString& pin)
 	}
 
 	// Login
-	if (!sdm->loginSO(pin))
+	bool loggedIn;
+	{
+		MutexLocker sdmLock(sdmMutex);
+		loggedIn = sdm->loginSO(pin);
+	}
+	if (!loggedIn)
 	{
 		flags |= CKF_SO_PIN_COUNT_LOW;
 		token->setTokenFlags(flags);
@@ -176,7 +182,12 @@ CK_RV Token::loginUser(ByteString& pin)
 	}
 
 	// Login
-	if (!sdm->loginUser(pin))
+	bool loggedIn;
+	{
+		MutexLocker sdmLock(sdmMutex);
+		loggedIn = sdm->loginUser(pin);
+	}
+	if (!loggedIn)
 	{
 		flags |= CKF_USER_PIN_COUNT_LOW;
 		token->setTokenFlags(flags);
@@ -207,7 +218,12 @@ CK_RV Token::reAuthenticate(ByteString& pin)
 	if (sdm->isSOLoggedIn())
 	{
 		// Login
-		if (!sdm->reAuthenticateSO(pin))
+		bool authenticated;
+		{
+			MutexLocker sdmLock(sdmMutex);
+			authenticated = sdm->reAuthenticateSO(pin);
+		}
+		if (!authenticated)
 		{
 			flags |= CKF_SO_PIN_COUNT_LOW;
 			token->setTokenFlags(flags);
@@ -222,7 +238,12 @@ CK_RV Token::reAuthenticate(ByteString& pin)
 	else if (sdm->isUserLoggedIn())
 	{
 		// Login
-		if (!sdm->reAuthenticateUser(pin))
+		bool authenticated;
+		{
+			MutexLocker sdmLock(sdmMutex);
+			authenticated = sdm->reAuthenticateUser(pin);
+		}
+		if (!authenticated)
 		{
 			flags |= CKF_USER_PIN_COUNT_LOW;
 			token->setTokenFlags(flags);
@@ -250,6 +271,7 @@ void Token::logout()
 
 	if (sdm == NULL) return;
 
+	MutexLocker sdmLock(sdmMutex);
 	sdm->logout();
 	logoutCount++;
 }
@@ -291,7 +313,10 @@ CK_RV Token::setSOPIN(ByteString& oldPIN, ByteString& newPIN)
 		return CKR_PIN_INCORRECT;
 	}
 
-	if (sdm->setSOPIN(newPIN) == false) return CKR_GENERAL_ERROR;
+	{
+		MutexLocker sdmLock(sdmMutex);
+		if (sdm->setSOPIN(newPIN) == false) return CKR_GENERAL_ERROR;
+	}
 
 	// Save PIN to token file
 	if (token->setSOPIN(sdm->getSOPINBlob()) == false) return CKR_GENERAL_ERROR;
@@ -353,8 +378,11 @@ CK_RV Token::setUserPIN(ByteString& oldPIN, ByteString& newPIN)
 	if (!stayLoggedIn) newSdm->logout();
 
 	// Switch sdm
-	delete sdm;
-	sdm = newSdm;
+	{
+		MutexLocker sdmLock(sdmMutex);
+		delete sdm;
+		sdm = newSdm;
+	}
 
 	ByteString soPINBlob, userPINBlob;
 	valid = token->getSOPIN(soPINBlob) && token->getUserPIN(userPINBlob);
@@ -373,7 +401,10 @@ CK_RV Token::initUserPIN(ByteString& pin)
 
 	if (sdm == NULL) return CKR_GENERAL_ERROR;
 
-	if (sdm->setUserPIN(pin) == false) return CKR_GENERAL_ERROR;
+	{
+		MutexLocker sdmLock(sdmMutex);
+		if (sdm->setUserPIN(pin) == false) return CKR_GENERAL_ERROR;
+	}
 
 	// Save PIN to token file
 	if (token->setUserPIN(sdm->getUserPINBlob()) == false) return CKR_GENERAL_ERROR;
@@ -407,8 +438,9 @@ CK_RV Token::createToken(ObjectStore* objectStore, ByteString& soPIN, CK_UTF8CHA
 			return CKR_GENERAL_ERROR;
 		}
 
-		// Verify SO PIN
-		if (sdm->getSOPINBlob().size() > 0 && !sdm->loginSO(soPIN))
+		// Verify SO PIN, without logging in the SO for other threads
+		SecureDataManager verifier(sdm->getSOPINBlob(), sdm->getUserPINBlob());
+		if (sdm->getSOPINBlob().size() > 0 && !verifier.loginSO(soPIN))
 		{
 			flags |= CKF_SO_PIN_COUNT_LOW;
 			token->setTokenFlags(flags);
@@ -465,6 +497,7 @@ CK_RV Token::createToken(ObjectStore* objectStore, ByteString& soPIN, CK_UTF8CHA
 
 	valid = token->getSOPIN(soPINBlob) && token->getUserPIN(userPINBlob);
 
+	MutexLocker sdmLock(sdmMutex);
 	if (sdm != NULL) delete sdm;
 	sdm = new SecureDataManager(soPINBlob, userPINBlob);
 
@@ -567,8 +600,7 @@ void Token::getObjects(std::set<OSObject *> &objects)
 
 bool Token::decrypt(const ByteString &encrypted, ByteString &plaintext)
 {
-	// Lock access to the token
-	MutexLocker lock(tokenMutex);
+	MutexLocker lock(sdmMutex);
 
 	if (sdm == NULL) return false;
 
@@ -589,8 +621,7 @@ bool Token::decryptAttribute(CK_ATTRIBUTE_TYPE type, const ByteString &encrypted
 
 bool Token::encrypt(const ByteString &plaintext, ByteString &encrypted)
 {
-	// Lock access to the token
-	MutexLocker lock(tokenMutex);
+	MutexLocker lock(sdmMutex);
 
 	if (sdm == NULL) return false;
 

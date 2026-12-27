@@ -627,7 +627,12 @@ void DBToken::getObjects(std::set<OSObject*> &objects)
 {
 	if (_connection == NULL) return;
 
-	if (!_connection->beginTransactionRO()) return;
+	if (!_connection->lockTransaction()) return;
+	if (!_connection->beginTransactionRO())
+	{
+		_connection->unlockTransaction();
+		return;
+	}
 
 	DB::Statement statement = _connection->prepare("select id from object limit -1 offset 1");
 
@@ -655,6 +660,7 @@ void DBToken::getObjects(std::set<OSObject*> &objects)
 	}
 
 	_connection->endTransactionRO();
+	_connection->unlockTransaction();
 }
 
 // Create a new object

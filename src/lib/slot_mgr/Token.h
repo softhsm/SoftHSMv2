@@ -116,6 +116,11 @@ private:
 	unsigned long logoutCount;
 
 	Mutex* tokenMutex;
+
+	// Guards sdm. Taken after tokenMutex and never held while calling the
+	// object store: encrypt(), decrypt() and isSOLoggedIn() are used in open
+	// transactions.
+	Mutex* sdmMutex;
 };
 
 #endif // !_SOFTHSM_V2_TOKEN_H

@@ -1414,38 +1414,61 @@ bool DBObject::isValid()
 // N.B.: Starting a transaction locks the object!
 bool DBObject::startTransaction(Access access)
 {
+	DB::Connection *connection;
+	{
+		MutexLocker lock(_mutex);
+
+		if (_connection == NULL)
+		{
+			ERROR_MSG("Object is not connected to the database.");
+			return false;
+		}
+
+		if (_transaction)
+		{
+			ERROR_MSG("Transaction is already active.");
+			return false;
+		}
+
+		connection = _connection;
+	}
+
+	// Wait without holding _mutex, the thread with the open transaction may need this object
+	if (!connection->lockTransaction())
+		return false;
+
 	MutexLocker lock(_mutex);
 
 	if (_connection == NULL)
 	{
+		connection->unlockTransaction();
 		ERROR_MSG("Object is not connected to the database.");
 		return false;
 	}
 
-	if (_transaction)
+	if (_connection->inTransaction())
 	{
-		ERROR_MSG("Transaction is already active.");
+		_connection->unlockTransaction();
+		ERROR_MSG("Transaction in database is already active.");
 		return false;
 	}
 
 	_transaction = new std::map<CK_ATTRIBUTE_TYPE,OSAttribute*>;
 	if (_transaction == NULL)
 	{
+		_connection->unlockTransaction();
 		ERROR_MSG("Not enough memory to start transaction.");
 		return false;
 	}
 
-	if (_connection->inTransaction())
+	bool started = access == ReadWrite ? _connection->beginTransactionRW() : _connection->beginTransactionRO();
+	if (!started)
 	{
-		ERROR_MSG("Transaction in database is already active.");
-		return false;
+		delete _transaction;
+		_transaction = NULL;
+		_connection->unlockTransaction();
 	}
-
-	// Ask the connection to start the transaction.
-	if (access == ReadWrite)
-		return _connection->beginTransactionRW();
-	else
-		return _connection->beginTransactionRO();
+	return started;
 }
 
 // Commit an attribute transaction
@@ -1467,6 +1490,12 @@ bool DBObject::commitTransaction()
 
 	if (!_connection->commitTransaction())
 	{
+		_connection->rollbackTransaction();
+		for (std::map<CK_ATTRIBUTE_TYPE,OSAttribute*>::iterator it = _transaction->begin(); it!=_transaction->end(); ++it)
+			delete it->second;
+		delete _transaction;
+		_transaction = NULL;
+		_connection->unlockTransaction();
 		return false;
 	}
 
@@ -1486,6 +1515,7 @@ bool DBObject::commitTransaction()
 	}
 	delete _transaction;
 	_transaction = NULL;
+	_connection->unlockTransaction();
 	return true;
 }
 
@@ -1500,18 +1530,24 @@ bool DBObject::abortTransaction()
 		return false;
 	}
 
-	// Forget the atributes that were set during the transaction.
-	if (_transaction)
+	// A failed start or commit has already released the connection.
+	if (_transaction == NULL)
 	{
-		for (std::map<CK_ATTRIBUTE_TYPE,OSAttribute*>::iterator it = _transaction->begin(); it!=_transaction->end(); ++it) {
-			delete it->second;
-			it->second = NULL;
-		}
-		delete _transaction;
-		_transaction = NULL;
+		ERROR_MSG("No transaction active.");
+		return false;
 	}
 
-	return _connection->rollbackTransaction();
+	// Forget the atributes that were set during the transaction.
+	for (std::map<CK_ATTRIBUTE_TYPE,OSAttribute*>::iterator it = _transaction->begin(); it!=_transaction->end(); ++it) {
+		delete it->second;
+		it->second = NULL;
+	}
+	delete _transaction;
+	_transaction = NULL;
+
+	bool done = _connection->rollbackTransaction();
+	_connection->unlockTransaction();
+	return done;
 }
 
 // Destroy the object; WARNING: pointers to the object become invalid after this call

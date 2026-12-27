@@ -75,6 +75,9 @@ class ObjectTests : public TestsBase
 	CPPUNIT_TEST(testNestedTemplateNullValue);
 	CPPUNIT_TEST(testCreateSecretKey);
 	CPPUNIT_TEST(testAttributesAfterReload);
+#ifndef _WIN32
+	CPPUNIT_TEST(testCreateObjectsDuringTokenInfo);
+#endif
 	CPPUNIT_TEST_SUITE_END();
 
 public:
@@ -109,6 +112,10 @@ public:
 	void testNestedTemplateNullValue();
 	void testCreateSecretKey();
 	void testAttributesAfterReload();
+#ifndef _WIN32
+	void testCreateObjectsDuringTokenInfo();
+	CK_RV readTokenInfo();
+#endif
 
 protected:
 	// The values of the attributes of an object, by attribute type
