@@ -2569,6 +2569,79 @@ void SignVerifyTests::testRsaRawDataTooLong()
 	CRYPTOKI_F_PTR( C_CloseSession(hSession) );
 }
 
+// Issue #976: CKM_DSA signs a digest, so only the digest lengths of PKCS#11 are valid
+void SignVerifyTests::testDsaDigestLength()
+{
+	CK_RV rv;
+	CK_SESSION_HANDLE hSession;
+
+	// Just make sure that we finalize any previous tests
+	CRYPTOKI_F_PTR( C_Finalize(NULL_PTR) );
+
+	rv = CRYPTOKI_F_PTR( C_Initialize(NULL_PTR) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	rv = CRYPTOKI_F_PTR( C_OpenSession(m_initializedTokenSlotID, CKF_SERIAL_SESSION | CKF_RW_SESSION, NULL_PTR, NULL_PTR, &hSession) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	rv = CRYPTOKI_F_PTR( C_Login(hSession, CKU_USER, m_userPin1, m_userPin1Length) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	// Domain parameters
+	CK_ULONG primeBits = 1024;
+	CK_ATTRIBUTE paramTemplate[] = { { CKA_PRIME_BITS, &primeBits, sizeof(primeBits) } };
+	CK_MECHANISM mechanism = { CKM_DSA_PARAMETER_GEN, NULL_PTR, 0 };
+	CK_OBJECT_HANDLE hParams = CK_INVALID_HANDLE;
+	rv = CRYPTOKI_F_PTR( C_GenerateKey(hSession, &mechanism, paramTemplate, 1, &hParams) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	CK_BYTE prime[128], subprime[32], base[128];
+	CK_ATTRIBUTE pukTemplate[] = {
+		{ CKA_PRIME, prime, sizeof(prime) },
+		{ CKA_SUBPRIME, subprime, sizeof(subprime) },
+		{ CKA_BASE, base, sizeof(base) }
+	};
+	rv = CRYPTOKI_F_PTR( C_GetAttributeValue(hSession, hParams, pukTemplate, 3) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	mechanism.mechanism = CKM_DSA_KEY_PAIR_GEN;
+	CK_OBJECT_HANDLE hPuk = CK_INVALID_HANDLE, hPrk = CK_INVALID_HANDLE;
+	rv = CRYPTOKI_F_PTR( C_GenerateKeyPair(hSession, &mechanism, pukTemplate, 3, NULL_PTR, 0, &hPuk, &hPrk) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	mechanism.mechanism = CKM_DSA;
+	const CK_ULONG lengths[] = { 0, 1, 19, 20, 21, 28, 32, 33, 48, 64, 65 };
+	CK_BYTE data[65];
+	memset(data, 0x01, sizeof(data));
+	CK_BYTE signature[64];
+	for (size_t i = 0; i < sizeof(lengths) / sizeof(lengths[0]); i++)
+	{
+		const CK_ULONG len = lengths[i];
+		const bool valid = len == 20 || len == 28 || len == 32 || len == 48 || len == 64;
+		const CK_RV expected = valid ? CKR_OK : CKR_DATA_LEN_RANGE;
+
+		CK_ULONG ulSignatureLen = sizeof(signature);
+		rv = CRYPTOKI_F_PTR( C_SignInit(hSession, &mechanism, hPrk) );
+		CPPUNIT_ASSERT(rv == CKR_OK);
+		rv = CRYPTOKI_F_PTR( C_Sign(hSession, data, len, signature, &ulSignatureLen) );
+		CPPUNIT_ASSERT_EQUAL(expected, rv);
+
+		if (!valid)
+		{
+			// Any signature of the right size, only the length matters
+			memset(signature, 0x01, sizeof(signature));
+			ulSignatureLen = 2 * pukTemplate[1].ulValueLen;
+		}
+		rv = CRYPTOKI_F_PTR( C_VerifyInit(hSession, &mechanism, hPuk) );
+		CPPUNIT_ASSERT(rv == CKR_OK);
+		rv = CRYPTOKI_F_PTR( C_Verify(hSession, data, len, signature, ulSignatureLen) );
+		CPPUNIT_ASSERT_EQUAL(expected, rv);
+	}
+
+	CRYPTOKI_F_PTR( C_Logout(hSession) );
+	CRYPTOKI_F_PTR( C_CloseSession(hSession) );
+}
+
 // Issue #906: a raw RSA signature is RSA decryption, so CKM_RSA_X_509
 // signing needs CKA_DECRYPT. Hash-and-sign mechanisms do not.
 void SignVerifyTests::testRsaRawSignRequiresDecrypt()
