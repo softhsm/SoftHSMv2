@@ -9132,12 +9132,32 @@ CK_RV SoftHSM::C_UnwrapKey
 			return rv;
 	}
 
-	// ChaCha20 keys are always 256 bits
-	if (objClass == CKO_SECRET_KEY && keyType == CKK_CHACHA20 && keydata.size() != 32)
+	// The unwrapped value must have a length that the key type allows
+	if (objClass == CKO_SECRET_KEY)
 	{
-		INFO_MSG("Unwrapped ChaCha20 key must be 32 bytes");
-		keydata.wipe(keydata.size());
-		return CKR_WRAPPED_KEY_INVALID;
+		bool validLength = true;
+		switch (keyType)
+		{
+			case CKK_DES:
+			case CKK_DES2:
+			case CKK_DES3:
+			case CKK_AES:
+				validLength = checkKeyLength(keyType, keydata.size()) == CKR_OK;
+				break;
+			case CKK_CHACHA20:
+				// ChaCha20 keys are always 256 bits
+				validLength = keydata.size() == 32;
+				break;
+			default:
+				// Other key types have no length check here
+				break;
+		}
+		if (!validLength)
+		{
+			INFO_MSG("The length of the unwrapped key does not fit the key type");
+			keydata.wipe(keydata.size());
+			return CKR_WRAPPED_KEY_INVALID;
+		}
 	}
 
 	// Create the secret object using C_CreateObject

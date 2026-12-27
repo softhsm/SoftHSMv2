@@ -1357,6 +1357,104 @@ void SymmetricAlgorithmTests::aesWrapUnwrapChaCha20(CK_MECHANISM_TYPE mechanismT
 	}
 }
 
+// The unwrapped value must have a length that the key type of the template allows (issue #974)
+void SymmetricAlgorithmTests::aesUnwrapKeyLength(CK_MECHANISM_TYPE mechanismType, CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hKey)
+{
+	CK_MECHANISM mechanism = { mechanismType, NULL_PTR, 0 };
+	CK_BYTE iv[16] = { 0 };
+	CK_BBOOL bFalse = CK_FALSE;
+	CK_BBOOL bTrue = CK_TRUE;
+	CK_OBJECT_CLASS secretClass = CKO_SECRET_KEY;
+	CK_KEY_TYPE genericType = CKK_GENERIC_SECRET;
+	CK_RV rv;
+
+	if (mechanismType == CKM_AES_CBC_PAD)
+	{
+		mechanism.pParameter = iv;
+		mechanism.ulParameterLen = sizeof(iv);
+	}
+
+	// The lengths that each key type accepts, 0 fills the unused places
+	const struct
+	{
+		CK_KEY_TYPE keyType;
+		CK_ULONG validLengths[3];
+	} keyTypes[] = {
+		{ CKK_DES, { 8, 0, 0 } },
+		{ CKK_DES2, { 16, 0, 0 } },
+		{ CKK_DES3, { 24, 0, 0 } },
+		{ CKK_AES, { 16, 24, 32 } }
+	};
+	const CK_ULONG lengths[] = { 8, 15, 16, 24, 32, 40 };
+
+	for (size_t i = 0; i < sizeof(lengths)/sizeof(lengths[0]); i++)
+	{
+		// CKM_AES_KEY_WRAP does not keep the length of these values
+		if (mechanismType == CKM_AES_KEY_WRAP && (lengths[i] < 16 || lengths[i] % 8 != 0))
+			continue;
+
+		CK_BYTE keyPtr[40];
+		rv = CRYPTOKI_F_PTR( C_GenerateRandom(hSession, keyPtr, lengths[i]) );
+		CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), rv);
+
+		CK_ATTRIBUTE attribs[] = {
+			{ CKA_CLASS, &secretClass, sizeof(secretClass) },
+			{ CKA_KEY_TYPE, &genericType, sizeof(genericType) },
+			{ CKA_TOKEN, &bFalse, sizeof(bFalse) },
+			{ CKA_EXTRACTABLE, &bTrue, sizeof(bTrue) },
+			{ CKA_VALUE, keyPtr, lengths[i] }
+		};
+		CK_OBJECT_HANDLE hSecret = CK_INVALID_HANDLE;
+		rv = CRYPTOKI_F_PTR( C_CreateObject(hSession, attribs, sizeof(attribs)/sizeof(CK_ATTRIBUTE), &hSecret) );
+		CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), rv);
+
+		CK_BYTE wrapped[sizeof(keyPtr) + 16];
+		CK_ULONG wrappedLen = sizeof(wrapped);
+		rv = CRYPTOKI_F_PTR( C_WrapKey(hSession, &mechanism, hKey, hSecret, wrapped, &wrappedLen) );
+		CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), rv);
+
+		for (size_t j = 0; j < sizeof(keyTypes)/sizeof(keyTypes[0]); j++)
+		{
+			CK_KEY_TYPE keyType = keyTypes[j].keyType;
+			bool valid = false;
+			for (size_t k = 0; k < 3; k++)
+				valid = valid || keyTypes[j].validLengths[k] == lengths[i];
+
+			CK_ATTRIBUTE nattribs[] = {
+				{ CKA_CLASS, &secretClass, sizeof(secretClass) },
+				{ CKA_KEY_TYPE, &keyType, sizeof(keyType) },
+				{ CKA_TOKEN, &bFalse, sizeof(bFalse) },
+				{ CKA_SENSITIVE, &bFalse, sizeof(bFalse) },
+				{ CKA_EXTRACTABLE, &bTrue, sizeof(bTrue) }
+			};
+			CK_OBJECT_HANDLE hNew = CK_INVALID_HANDLE;
+			rv = CRYPTOKI_F_PTR( C_UnwrapKey(hSession, &mechanism, hKey, wrapped, wrappedLen, nattribs, sizeof(nattribs)/sizeof(CK_ATTRIBUTE), &hNew) );
+			if (!valid)
+			{
+				CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_WRAPPED_KEY_INVALID), rv);
+				CPPUNIT_ASSERT_EQUAL(CK_OBJECT_HANDLE(CK_INVALID_HANDLE), hNew);
+				continue;
+			}
+			CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), rv);
+
+			CK_BYTE valuePtr[sizeof(keyPtr)];
+			CK_ATTRIBUTE valueAttrib[] = {
+				{ CKA_VALUE, valuePtr, sizeof(valuePtr) }
+			};
+			rv = CRYPTOKI_F_PTR( C_GetAttributeValue(hSession, hNew, valueAttrib, 1) );
+			CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), rv);
+			CPPUNIT_ASSERT_EQUAL(lengths[i], valueAttrib[0].ulValueLen);
+			CPPUNIT_ASSERT(memcmp(valuePtr, keyPtr, lengths[i]) == 0);
+
+			rv = CRYPTOKI_F_PTR( C_DestroyObject(hSession, hNew) );
+			CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), rv);
+		}
+
+		rv = CRYPTOKI_F_PTR( C_DestroyObject(hSession, hSecret) );
+		CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), rv);
+	}
+}
+
 void SymmetricAlgorithmTests::aesWrapUnwrapNonModifiableGeneric(CK_MECHANISM_TYPE mechanismType, CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hKey)
 {
 	CK_MECHANISM mechanism = { mechanismType, NULL_PTR, 0 };
@@ -2823,6 +2921,8 @@ void SymmetricAlgorithmTests::testAesWrapUnwrap()
 	aesWrapUnwrapDes3(CKM_AES_KEY_WRAP, hSession, hKey);
 	aesWrapUnwrapNonModifiableGeneric(CKM_AES_KEY_WRAP, hSession, hKey);
 	aesWrapUnwrapChaCha20(CKM_AES_KEY_WRAP, hSession, hKey);
+	aesUnwrapKeyLength(CKM_AES_KEY_WRAP, hSession, hKey);
+	aesUnwrapKeyLength(CKM_AES_CBC_PAD, hSession, hKey);
     aesWrapUnwrapNonModifiableGeneric(CKM_AES_CBC_PAD, hSession, hKey);
     aesWrapUnwrapNonModifiableGeneric(CKM_AES_CBC, hSession, hKey);
 	aesWrapUnwrapRsa(CKM_AES_KEY_WRAP, hSession, hKey);
