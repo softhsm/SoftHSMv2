@@ -74,6 +74,7 @@ class ObjectTests : public TestsBase
 	CPPUNIT_TEST(testTemplateAttribute);
 	CPPUNIT_TEST(testNestedTemplateNullValue);
 	CPPUNIT_TEST(testCreateSecretKey);
+	CPPUNIT_TEST(testMalformedTokenAndPrivate);
 	CPPUNIT_TEST(testAttributesAfterReload);
 	CPPUNIT_TEST_SUITE_END();
 
@@ -108,6 +109,7 @@ public:
 	void testTemplateAttribute();
 	void testNestedTemplateNullValue();
 	void testCreateSecretKey();
+	void testMalformedTokenAndPrivate();
 	void testAttributesAfterReload();
 
 protected:

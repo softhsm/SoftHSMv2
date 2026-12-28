@@ -3145,6 +3145,100 @@ void ObjectTests::testNestedTemplateNullValue()
 	CPPUNIT_ASSERT_EQUAL(CKR_OK, rv);
 }
 
+// Issue #977: a CKA_TOKEN or CKA_PRIVATE that is not a CK_BBOOL has to be refused, not ignored
+void ObjectTests::testMalformedTokenAndPrivate()
+{
+	CRYPTOKI_F_PTR( C_Finalize(NULL_PTR) );
+	CPPUNIT_ASSERT_EQUAL(CKR_OK, CRYPTOKI_F_PTR( C_Initialize(NULL_PTR) ));
+	CK_SESSION_HANDLE hSession;
+	CPPUNIT_ASSERT_EQUAL(CKR_OK, CRYPTOKI_F_PTR( C_OpenSession(m_initializedTokenSlotID, CKF_SERIAL_SESSION | CKF_RW_SESSION, NULL_PTR, NULL_PTR, &hSession) ));
+	CPPUNIT_ASSERT_EQUAL(CKR_OK, CRYPTOKI_F_PTR( C_Login(hSession, CKU_USER, m_userPin1, m_userPin1Length) ));
+
+	CK_BBOOL bTrue = CK_TRUE, bFalse = CK_FALSE;
+	CK_OBJECT_CLASS secretClass = CKO_SECRET_KEY;
+	CK_KEY_TYPE genericType = CKK_GENERIC_SECRET, aesType = CKK_AES;
+	CK_ULONG keyLen = 16, modulusBits = 1024;
+	CK_BYTE value[16] = { 0 };
+	CK_MECHANISM aesGen = { CKM_AES_KEY_GEN, NULL_PTR, 0 };
+	CK_MECHANISM rsaGen = { CKM_RSA_PKCS_KEY_PAIR_GEN, NULL_PTR, 0 };
+	CK_MECHANISM wrapMech = { CKM_AES_KEY_WRAP, NULL_PTR, 0 };
+	CK_KEY_DERIVATION_STRING_DATA data = { value, sizeof(value) };
+	CK_MECHANISM deriveMech = { CKM_CONCATENATE_BASE_AND_DATA, &data, sizeof(data) };
+
+	// The key to copy, to wrap and unwrap with, and to derive from
+	CK_ATTRIBUTE baseAttribs[] = {
+		{ CKA_VALUE_LEN, &keyLen, sizeof(keyLen) },
+		{ CKA_EXTRACTABLE, &bTrue, sizeof(bTrue) },
+		{ CKA_SENSITIVE, &bFalse, sizeof(bFalse) },
+		{ CKA_WRAP, &bTrue, sizeof(bTrue) },
+		{ CKA_UNWRAP, &bTrue, sizeof(bTrue) },
+		{ CKA_DERIVE, &bTrue, sizeof(bTrue) }
+	};
+	CK_OBJECT_HANDLE hBase = CK_INVALID_HANDLE;
+	CPPUNIT_ASSERT_EQUAL(CKR_OK, CRYPTOKI_F_PTR( C_GenerateKey(hSession, &aesGen, baseAttribs, sizeof(baseAttribs)/sizeof(CK_ATTRIBUTE), &hBase) ));
+	CK_BYTE wrapped[64];
+	CK_ULONG wrappedLen = sizeof(wrapped);
+	CPPUNIT_ASSERT_EQUAL(CKR_OK, CRYPTOKI_F_PTR( C_WrapKey(hSession, &wrapMech, hBase, hBase, wrapped, &wrappedLen) ));
+
+	CK_BYTE four[4] = { CK_TRUE, 0, 0, 0 };
+	struct {
+		const char* name;
+		CK_VOID_PTR pValue;
+		CK_ULONG ulValueLen;
+		CK_RV expected;
+	} cases[] = {
+		{ "one byte", &bTrue, sizeof(bTrue), CKR_OK },
+		{ "four bytes", four, sizeof(four), CKR_ATTRIBUTE_VALUE_INVALID },
+		{ "empty", four, 0, CKR_ATTRIBUTE_VALUE_INVALID },
+		{ "no value", NULL_PTR, sizeof(CK_BBOOL), CKR_ATTRIBUTE_VALUE_INVALID }
+	};
+	CK_ATTRIBUTE_TYPE types[] = { CKA_TOKEN, CKA_PRIVATE };
+
+	std::ostringstream wrong;
+	for (size_t t = 0; t < sizeof(types)/sizeof(types[0]); t++)
+	{
+		for (size_t i = 0; i < sizeof(cases)/sizeof(cases[0]); i++)
+		{
+			// The tested attribute is the first one of every template
+			CK_ATTRIBUTE tested = { types[t], cases[i].pValue, cases[i].ulValueLen };
+			CK_ATTRIBUTE generateAttribs[] = { tested, { CKA_VALUE_LEN, &keyLen, sizeof(keyLen) } };
+			CK_ATTRIBUTE rsaAttribs[] = { tested, { CKA_MODULUS_BITS, &modulusBits, sizeof(modulusBits) } };
+			CK_ATTRIBUTE createAttribs[] = {
+				tested,
+				{ CKA_CLASS, &secretClass, sizeof(secretClass) },
+				{ CKA_KEY_TYPE, &genericType, sizeof(genericType) },
+				{ CKA_VALUE, value, sizeof(value) }
+			};
+			CK_ATTRIBUTE unwrapAttribs[] = {
+				tested,
+				{ CKA_CLASS, &secretClass, sizeof(secretClass) },
+				{ CKA_KEY_TYPE, &aesType, sizeof(aesType) }
+			};
+
+			CK_OBJECT_HANDLE hKey, hPublic, hPrivate;
+			struct {
+				const char* name;
+				CK_RV rv;
+			} calls[] = {
+				{ "C_GenerateKey", CRYPTOKI_F_PTR( C_GenerateKey(hSession, &aesGen, generateAttribs, 2, &hKey) ) },
+				{ "C_GenerateKeyPair public", CRYPTOKI_F_PTR( C_GenerateKeyPair(hSession, &rsaGen, rsaAttribs, 2, NULL_PTR, 0, &hPublic, &hPrivate) ) },
+				{ "C_GenerateKeyPair private", CRYPTOKI_F_PTR( C_GenerateKeyPair(hSession, &rsaGen, &rsaAttribs[1], 1, &tested, 1, &hPublic, &hPrivate) ) },
+				{ "C_CreateObject", CRYPTOKI_F_PTR( C_CreateObject(hSession, createAttribs, 4, &hKey) ) },
+				{ "C_UnwrapKey", CRYPTOKI_F_PTR( C_UnwrapKey(hSession, &wrapMech, hBase, wrapped, wrappedLen, unwrapAttribs, 3, &hKey) ) },
+				{ "C_DeriveKey", CRYPTOKI_F_PTR( C_DeriveKey(hSession, &deriveMech, hBase, &tested, 1, &hKey) ) },
+				{ "C_CopyObject", CRYPTOKI_F_PTR( C_CopyObject(hSession, hBase, &tested, 1, &hKey) ) }
+			};
+			for (size_t c = 0; c < sizeof(calls)/sizeof(calls[0]); c++)
+			{
+				if (calls[c].rv != cases[i].expected)
+					wrong << "\n" << calls[c].name << (types[t] == CKA_TOKEN ? ", CKA_TOKEN, " : ", CKA_PRIVATE, ")
+					      << cases[i].name << ": 0x" << std::hex << calls[c].rv;
+			}
+		}
+	}
+	CPPUNIT_ASSERT_MESSAGE("Unexpected return values:" + wrong.str(), wrong.str().empty());
+}
+
 void ObjectTests::testCreateSecretKey()
 {
 	CK_RV rv;

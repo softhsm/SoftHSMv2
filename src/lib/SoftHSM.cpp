@@ -305,17 +305,21 @@ static CK_RV extractObjectInformation(CK_ATTRIBUTE_PTR pTemplate,
 				}
 				break;
 			case CKA_TOKEN:
-				if (pTemplate[i].ulValueLen == sizeof(CK_BBOOL) && pTemplate[i].pValue != NULL_PTR)
+				if (pTemplate[i].ulValueLen != sizeof(CK_BBOOL) || pTemplate[i].pValue == NULL_PTR)
 				{
-					memcpy(&isOnToken, pTemplate[i].pValue, sizeof(isOnToken));
+					INFO_MSG("CKA_TOKEN is not a CK_BBOOL");
+					return CKR_ATTRIBUTE_VALUE_INVALID;
 				}
+				memcpy(&isOnToken, pTemplate[i].pValue, sizeof(isOnToken));
 				break;
 			case CKA_PRIVATE:
-				if (pTemplate[i].ulValueLen == sizeof(CK_BBOOL) && pTemplate[i].pValue != NULL_PTR)
+				if (pTemplate[i].ulValueLen != sizeof(CK_BBOOL) || pTemplate[i].pValue == NULL_PTR)
 				{
-					memcpy(&isPrivate, pTemplate[i].pValue, sizeof(isPrivate));
-					bHasPrivate = true;
+					INFO_MSG("CKA_PRIVATE is not a CK_BBOOL");
+					return CKR_ATTRIBUTE_VALUE_INVALID;
 				}
+				memcpy(&isPrivate, pTemplate[i].pValue, sizeof(isPrivate));
+				bHasPrivate = true;
 				break;
 			default:
 				break;
@@ -7427,7 +7431,8 @@ CK_RV SoftHSM::C_GenerateKey(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMecha
 	CK_BBOOL isPrivate = CK_TRUE;
 	CK_CERTIFICATE_TYPE dummy;
 	bool isImplicit = true;
-	extractObjectInformation(pTemplate, ulCount, objClass, keyType, dummy, isOnToken, isPrivate, isImplicit);
+	CK_RV rv = extractObjectInformation(pTemplate, ulCount, objClass, keyType, dummy, isOnToken, isPrivate, isImplicit);
+	if (rv != CKR_OK) return rv;
 
 	// Report errors and/or unexpected usage.
 	if (objClass != CKO_SECRET_KEY && objClass != CKO_DOMAIN_PARAMETERS)
@@ -7458,7 +7463,7 @@ CK_RV SoftHSM::C_GenerateKey(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMecha
 		return CKR_TEMPLATE_INCONSISTENT;
 
 	// Check authorization
-	CK_RV rv = haveWrite(session->getState(), isOnToken, isPrivate);
+	rv = haveWrite(session->getState(), isOnToken, isPrivate);
 	if (rv != CKR_OK)
 	{
 		if (rv == CKR_USER_NOT_LOGGED_IN)
@@ -7604,7 +7609,8 @@ CK_RV SoftHSM::C_GenerateKeyPair
 	CK_BBOOL ispublicKeyToken = CK_FALSE;
 	CK_BBOOL ispublicKeyPrivate = CK_FALSE;
 	bool isPublicKeyImplicit = true;
-	extractObjectInformation(pPublicKeyTemplate, ulPublicKeyAttributeCount, publicKeyClass, keyType, dummy, ispublicKeyToken, ispublicKeyPrivate, isPublicKeyImplicit);
+	CK_RV rv = extractObjectInformation(pPublicKeyTemplate, ulPublicKeyAttributeCount, publicKeyClass, keyType, dummy, ispublicKeyToken, ispublicKeyPrivate, isPublicKeyImplicit);
+	if (rv != CKR_OK) return rv;
 
 	// Report errors caused by accidental template mix-ups in the application using this cryptoki lib.
 	if (publicKeyClass != CKO_PUBLIC_KEY)
@@ -7633,7 +7639,8 @@ CK_RV SoftHSM::C_GenerateKeyPair
 	CK_BBOOL isprivateKeyToken = CK_FALSE;
 	CK_BBOOL isprivateKeyPrivate = CK_TRUE;
 	bool isPrivateKeyImplicit = true;
-	extractObjectInformation(pPrivateKeyTemplate, ulPrivateKeyAttributeCount, privateKeyClass, keyType, dummy, isprivateKeyToken, isprivateKeyPrivate, isPrivateKeyImplicit);
+	rv = extractObjectInformation(pPrivateKeyTemplate, ulPrivateKeyAttributeCount, privateKeyClass, keyType, dummy, isprivateKeyToken, isprivateKeyPrivate, isPrivateKeyImplicit);
+	if (rv != CKR_OK) return rv;
 
 	// Report errors caused by accidental template mix-ups in the application using this cryptoki lib.
 	if (privateKeyClass != CKO_PRIVATE_KEY)
@@ -7658,7 +7665,7 @@ CK_RV SoftHSM::C_GenerateKeyPair
 		return CKR_TEMPLATE_INCONSISTENT;
 
 	// Check user credentials
-	CK_RV rv = haveWrite(session->getState(), ispublicKeyToken || isprivateKeyToken, ispublicKeyPrivate || isprivateKeyPrivate);
+	rv = haveWrite(session->getState(), ispublicKeyToken || isprivateKeyToken, ispublicKeyPrivate || isprivateKeyPrivate);
 	if (rv != CKR_OK)
 	{
 		if (rv == CKR_USER_NOT_LOGGED_IN)
@@ -9015,7 +9022,7 @@ CK_RV SoftHSM::C_UnwrapKey
 	rv = extractObjectInformation(pTemplate, ulCount, objClass, keyType, dummy, isOnToken, isPrivate, isImplicit);
 	if (rv != CKR_OK)
 	{
-		ERROR_MSG("Mandatory attribute not present in template");
+		ERROR_MSG("Missing or invalid attribute in template");
 		return rv;
 	}
 
@@ -9355,7 +9362,7 @@ CK_RV SoftHSM::C_DeriveKey
     }
     rv = extractObjectInformation(pTemplate, ulCount, objClass, keyType, dummy, isOnToken, isPrivate, isImplicit);
     if (rv != CKR_OK) {
-        ERROR_MSG("Mandatory attribute not present in template");
+        ERROR_MSG("Missing or invalid attribute in template");
         return rv;
     }
 
@@ -9610,7 +9617,7 @@ CK_RV SoftHSM::C_EncapsulateKey
 	rv = extractObjectInformation(pTemplate, ulAttributeCount, objClass, keyType, dummy, isOnToken, isPrivate, isImplicit);
 	if (rv != CKR_OK)
 	{
-		ERROR_MSG("Mandatory attribute not present in template");
+		ERROR_MSG("Missing or invalid attribute in template");
 		return rv;
 	}
 
@@ -9937,7 +9944,7 @@ CK_RV SoftHSM::C_DecapsulateKey
 	rv = extractObjectInformation(pTemplate, ulAttributeCount, objClass, keyType, dummy, isOnToken, isPrivate, isImplicit);
 	if (rv != CKR_OK)
 	{
-		ERROR_MSG("Mandatory attribute not present in template");
+		ERROR_MSG("Missing or invalid attribute in template");
 		return rv;
 	}
 
@@ -15289,7 +15296,7 @@ CK_RV SoftHSM::CreateObject(CK_SESSION_HANDLE hSession, CK_ATTRIBUTE_PTR pTempla
 	CK_RV rv = extractObjectInformation(pTemplate,ulCount,objClass,keyType,certType, isOnToken, isPrivate, isImplicit);
 	if (rv != CKR_OK)
 	{
-		ERROR_MSG("Mandatory attribute not present in template");
+		ERROR_MSG("Missing or invalid attribute in template");
 		return rv;
 	}
 

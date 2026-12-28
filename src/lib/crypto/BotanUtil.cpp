@@ -129,7 +129,7 @@ Botan::PointGFp BotanUtil::byteString2ECPoint(const ByteString& byteString, cons
 		.decode(repr, Botan::OCTET_STRING)
 		.verify_end();
 #if BOTAN_VERSION_CODE >= BOTAN_VERSION_CODE_FOR(2,5,0)
-	return ecGroup.OS2ECP(&repr[0], repr.size());
+	return ecGroup.OS2ECP(repr.data(), repr.size());
 #else
 	return Botan::OS2ECP(&repr[0], repr.size(), ecGroup.get_curve());
 #endif
