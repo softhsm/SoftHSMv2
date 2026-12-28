@@ -59,6 +59,7 @@ class ObjectTests : public TestsBase
 	CPPUNIT_TEST(testEmptyTemplate);
 	CPPUNIT_TEST(testFindSensitiveAttributes);
 	CPPUNIT_TEST(testGenerateKeys);
+	CPPUNIT_TEST(testPrivateTemplateParameterSet);
 	CPPUNIT_TEST(testCreateCertificates);
 	CPPUNIT_TEST(testDefaultDataAttributes);
 	CPPUNIT_TEST(testDefaultX509CertAttributes);
@@ -93,6 +94,7 @@ public:
 	void testEmptyTemplate();
 	void testFindSensitiveAttributes();
 	void testGenerateKeys();
+	void testPrivateTemplateParameterSet();
 	void testCreateCertificates();
 	void testDefaultDataAttributes();
 	void testDefaultX509CertAttributes();
