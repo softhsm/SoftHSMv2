@@ -3,8 +3,7 @@
 SoftHSM started as part of the OpenDNSSEC project. Today it's a standalone
 project.
 
-[![Travis Build Status](https://api.travis-ci.org/opendnssec/SoftHSMv2.png)](https://travis-ci.org/opendnssec/SoftHSMv2)
-[![AppVeyor Build Status](https://ci.appveyor.com/api/projects/status/github/opendnssec/SoftHSMv2?svg=true)](https://ci.appveyor.com/project/opendnssec/softhsmv2)
+[![CI](https://github.com/softhsm/SoftHSMv2/actions/workflows/ci.yml/badge.svg)](https://github.com/softhsm/SoftHSMv2/actions/workflows/ci.yml)
 
 ## Introduction
 
@@ -52,6 +51,9 @@ takes the one that fits the library it finds. A suffix selects one instead:
 
 They do not support the same set of algorithms. ML-DSA, SLH-DSA and ML-KEM
 need openssl-v3 and OpenSSL 3.5, GOST needs openssl-v1 or the botan backend.
+
+The post-quantum mechanisms (ML-KEM, ML-DSA and SLH-DSA) require an
+OpenSSL 3.5 or later backend. The Botan backend does not support SLH-DSA.
 
 The GNU Autotools (Autoconf, Automake, Libtool) are also required for building
 the software. It is also recommended to install pkg-config so that the
@@ -126,6 +128,15 @@ For more options:
 Compile the source code using the following command:
 
 	make
+
+### Building with CMake
+
+SoftHSM can also be built with CMake (3.16 or later). The post-quantum
+mechanisms are disabled by default and can be enabled with the
+ENABLE_MLKEM, ENABLE_MLDSA and ENABLE_SLHDSA options:
+
+	cmake -B build -DENABLE_MLKEM=ON -DENABLE_MLDSA=ON -DENABLE_SLHDSA=ON
+	cmake --build build
 
 ### Unit tests
 
