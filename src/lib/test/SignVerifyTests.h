@@ -47,6 +47,7 @@ class SignVerifyTests : public TestsBase
 	CPPUNIT_TEST(testRsaSignVerify);
 #ifdef WITH_ECC
 	CPPUNIT_TEST(testEcSignVerify);
+	CPPUNIT_TEST(testEcPublicKeyImportValidation);
 #endif
 #ifdef WITH_EDDSA
 	CPPUNIT_TEST_PARAMETERIZED(testEdSignVerify, {"Ed25519", "Ed448"});
@@ -87,6 +88,7 @@ public:
 	void testRsaSignVerify();
 #ifdef WITH_ECC
 	void testEcSignVerify();
+	void testEcPublicKeyImportValidation();
 #endif
 #ifdef WITH_EDDSA
 	void testEdSignVerify(const char* curve);

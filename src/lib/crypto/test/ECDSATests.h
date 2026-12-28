@@ -44,6 +44,7 @@ class ECDSATests : public CppUnit::TestFixture
 	CPPUNIT_TEST(testPKCS8);
 	CPPUNIT_TEST(testSigningVerifying);
 	CPPUNIT_TEST(testSignVerifyKnownVector);
+	CPPUNIT_TEST(testVerifyPublicKeyAtInfinity);
 	CPPUNIT_TEST_SUITE_END();
 
 public:
@@ -52,6 +53,7 @@ public:
 	void testPKCS8();
 	void testSigningVerifying();
 	void testSignVerifyKnownVector();
+	void testVerifyPublicKeyAtInfinity();
 
 	void setUp();
 	void tearDown();

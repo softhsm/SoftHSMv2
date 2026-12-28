@@ -298,4 +298,20 @@ void ECDSATests::testSignVerifyKnownVector()
 	CryptoFactory::i()->recycleHashAlgorithm(hash1);
 	CryptoFactory::i()->recycleHashAlgorithm(hash2);
 }
+
+// A stored public key at infinity must not verify anything: with Q = O the signature
+// (x(G), hash) is accepted for every hash and needs no private key
+void ECDSATests::testVerifyPublicKeyAtInfinity()
+{
+	ByteString ec = "06082a8648ce3d030107"; // X9.62 prime256v1
+	ByteString infinity = "040100";
+	ByteString hash = "1111111111111111111111111111111111111111111111111111111111111111";
+	ByteString forged = ByteString("6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296") + hash;
+
+	ECPublicKey* pubKey = (ECPublicKey*) ecdsa->newPublicKey();
+	pubKey->setEC(ec);
+	pubKey->setQ(infinity);
+	CPPUNIT_ASSERT(!ecdsa->verify(pubKey, hash, forged, AsymMech::ECDSA));
+	ecdsa->recyclePublicKey(pubKey);
+}
 #endif

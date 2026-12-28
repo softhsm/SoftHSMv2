@@ -61,6 +61,9 @@ public:
 	virtual void setEC(const ByteString& inEC);
 	virtual void setQ(const ByteString& inQ);
 
+	// Check that the curve is known and that Q is a valid public key on it
+	virtual bool isValid();
+
 	// Set from Botan representation
 	virtual void setFromBotan(const Botan::ECDSA_PublicKey* inECKEY);
 

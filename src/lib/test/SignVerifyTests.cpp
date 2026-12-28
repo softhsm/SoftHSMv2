@@ -673,7 +673,78 @@ void SignVerifyTests::testRsaSignVerify()
 #endif
 }
 
+#if defined(WITH_ECC) || defined(WITH_EDDSA)
+static std::vector<CK_BYTE> hexToBytes(const char* hex)
+{
+	std::vector<CK_BYTE> out;
+	for (size_t i = 0; hex[i] != '\0' && hex[i+1] != '\0'; i += 2)
+	{
+		char byte[3] = { hex[i], hex[i+1], '\0' };
+		out.push_back((CK_BYTE)strtoul(byte, NULL, 16));
+	}
+	return out;
+}
+#endif
+
 #ifdef WITH_ECC
+// Issue #973: C_CreateObject has to refuse an EC public key that is not a valid point on a known curve
+void SignVerifyTests::testEcPublicKeyImportValidation()
+{
+	CRYPTOKI_F_PTR(C_Finalize(NULL_PTR));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR(C_Initialize(NULL_PTR)));
+	CK_SESSION_HANDLE session;
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR(C_OpenSession(m_initializedTokenSlotID,
+		CKF_SERIAL_SESSION | CKF_RW_SESSION, NULL_PTR, NULL_PTR, &session)));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR(C_Login(session, CKU_USER, m_userPin1, m_userPin1Length)));
+
+	const std::string p256 = "06082a8648ce3d030107";
+	// The base point of P-256
+	const std::string x = "6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296";
+	const std::string y = "4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5";
+	const std::string zero29(58, '0');
+
+	struct {
+		const char* name;
+		std::string params;
+		std::string point;
+		bool valid;
+	} cases[] = {
+		{ "uncompressed point", p256, "044104" + x + y, true },
+		{ "compressed point", p256, "042103" + x, true },
+		{ "unknown curve", "0605deadbeef00", "044104" + x + y, false },
+		{ "empty curve", "", "044104" + x + y, false },
+		{ "truncated curve OID", "06082a86", "044104" + x + y, false },
+		{ "point of another curve", "06052b8104000a", "044104" + x + y, false },
+		{ "point off the curve", p256, "044104" + x + y.substr(0, 62) + "f4", false },
+		{ "point one byte short", p256, "044004" + x + y.substr(0, 62), false },
+		{ "wrong DER length", p256, "044004" + x + y, false },
+		{ "point at infinity", p256, "040100", false },
+		{ "empty point", p256, "0400", false },
+		// (0, 1) is on sect233k1 but has order 2
+		{ "point of small order", "06052b8104001a", "043d04" + zero29 + "00" + zero29 + "01", false },
+	};
+	CK_OBJECT_CLASS cls = CKO_PUBLIC_KEY;
+	CK_KEY_TYPE keyType = CKK_EC;
+	CK_BBOOL bTrue = CK_TRUE, bFalse = CK_FALSE;
+	for (size_t i = 0; i < sizeof(cases)/sizeof(cases[0]); i++)
+	{
+		std::vector<CK_BYTE> params = hexToBytes(cases[i].params.c_str());
+		std::vector<CK_BYTE> point = hexToBytes(cases[i].point.c_str());
+		CK_ATTRIBUTE attribs[] = {
+			{ CKA_CLASS, &cls, sizeof(cls) },
+			{ CKA_KEY_TYPE, &keyType, sizeof(keyType) },
+			{ CKA_TOKEN, &bFalse, sizeof(bFalse) },
+			{ CKA_VERIFY, &bTrue, sizeof(bTrue) },
+			{ CKA_EC_PARAMS, params.data(), params.size() },
+			{ CKA_EC_POINT, point.data(), point.size() }
+		};
+		CK_OBJECT_HANDLE hKey = CK_INVALID_HANDLE;
+		CK_RV rv = CRYPTOKI_F_PTR(C_CreateObject(session, attribs, sizeof(attribs)/sizeof(CK_ATTRIBUTE), &hKey));
+		CPPUNIT_ASSERT_EQUAL_MESSAGE(cases[i].name, CK_RV(cases[i].valid ? CKR_OK : CKR_ATTRIBUTE_VALUE_INVALID), rv);
+	}
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR(C_CloseSession(session)));
+}
+
 void SignVerifyTests::testEcSignVerify()
 {
 	CK_RV rv;
@@ -1519,17 +1590,6 @@ void SignVerifyTests::testEdPrivateKeyImportValidation()
 		}
 	}
 	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR(C_CloseSession(session)));
-}
-
-static std::vector<CK_BYTE> hexToBytes(const char* hex)
-{
-	std::vector<CK_BYTE> out;
-	for (size_t i = 0; hex[i] != '\0' && hex[i+1] != '\0'; i += 2)
-	{
-		char byte[3] = { hex[i], hex[i+1], '\0' };
-		out.push_back((CK_BYTE)strtoul(byte, NULL, 16));
-	}
-	return out;
 }
 
 // Issue #909: the raw CKA_EC_POINT of PKCS#11 v3.1+ is accepted next to the DER octet string of v3.0
