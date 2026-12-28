@@ -112,6 +112,17 @@ void OSSLECPublicKey::setQ(const ByteString& inQ)
 	resetOSSLKey();
 }
 
+// Check that the curve is known and that Q is a valid public key on it
+bool OSSLECPublicKey::isValid()
+{
+	EVP_PKEY* pkey = getOSSLKey();
+	if (pkey == NULL) return false;
+
+	const EC_KEY* key = EVP_PKEY_get0_EC_KEY(pkey);
+
+	return key != NULL && EC_KEY_check_key(key) == 1;
+}
+
 // Retrieve the OpenSSL representation of the key
 EVP_PKEY* OSSLECPublicKey::getOSSLKey()
 {
@@ -135,6 +146,7 @@ void OSSLECPublicKey::createOSSLKey()
 	EC_GROUP* grp = OSSL::byteString2grp(ec);
 	EC_POINT* pub = grp == NULL ? NULL : OSSL::byteString2pt(q, grp);
 	if (key == NULL || pub == NULL ||
+	    EC_POINT_is_at_infinity(grp, pub) ||
 	    !EC_KEY_set_group(key, grp) ||
 	    !EC_KEY_set_public_key(key, pub))
 	{

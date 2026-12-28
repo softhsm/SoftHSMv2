@@ -62,6 +62,9 @@ public:
 	virtual const ByteString& getEC() const;
 	virtual const ByteString& getQ() const;
 
+	// Check that the curve is known and that Q is a valid public key on it
+	virtual bool isValid() = 0;
+
 	// Serialisation
 	virtual ByteString serialise() const;
 	virtual bool deserialise(ByteString& serialised);

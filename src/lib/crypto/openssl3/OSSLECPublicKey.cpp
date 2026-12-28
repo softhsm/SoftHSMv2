@@ -87,6 +87,19 @@ void OSSLECPublicKey::setQ(const ByteString& inQ)
 	resetOSSLKey();
 }
 
+// Check that the curve is known and that Q is a valid public key on it
+bool OSSLECPublicKey::isValid()
+{
+	EVP_PKEY* pkey = getOSSLKey();
+	if (pkey == NULL) return false;
+
+	EVP_PKEY_CTX* ctx = EVP_PKEY_CTX_new(pkey, NULL);
+	bool valid = ctx != NULL && EVP_PKEY_public_check(ctx) == 1;
+	EVP_PKEY_CTX_free(ctx);
+
+	return valid;
+}
+
 // Retrieve the OpenSSL representation of the key
 EVP_PKEY* OSSLECPublicKey::getOSSLKey()
 {
@@ -108,6 +121,13 @@ void OSSLECPublicKey::createOSSLKey()
 
 	ByteString point = DERUTIL::octet2Raw(q);
 	if (point.size() == 0) return;
+
+	// The point at infinity is a single zero byte and is not a public key
+	if (point.size() == 1)
+	{
+		ERROR_MSG("The EC public key is the point at infinity");
+		return;
+	}
 
 	eckey = OSSL::newECKey(ec, point, ByteString());
 	if (eckey == NULL)

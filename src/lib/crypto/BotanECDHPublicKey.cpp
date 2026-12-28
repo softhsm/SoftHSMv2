@@ -113,6 +113,13 @@ void BotanECDHPublicKey::setQ(const ByteString& inQ)
 	}
 }
 
+// Check that the curve is known and that Q is a valid public key on it
+bool BotanECDHPublicKey::isValid()
+{
+	// Creating the key checks that the point is on the curve
+	return getBotanKey() != NULL;
+}
+
 // Retrieve the Botan representation of the key
 Botan::ECDH_PublicKey* BotanECDHPublicKey::getBotanKey()
 {
@@ -140,6 +147,11 @@ void BotanECDHPublicKey::createBotanKey()
 		{
 			Botan::EC_Group group = BotanUtil::byteString2ECGroup(ec);
 			Botan::PointGFp point = BotanUtil::byteString2ECPoint(q, group);
+			if (point.is_zero())
+			{
+				ERROR_MSG("The EC public key is the point at infinity");
+				return;
+			}
 			eckey = new Botan::ECDH_PublicKey(group, point);
 		}
 		catch (...)

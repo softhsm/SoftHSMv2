@@ -15259,6 +15259,53 @@ static CK_RV checkPQCKeyTemplate(CK_OBJECT_CLASS objClass, CK_KEY_TYPE keyType, 
 }
 #endif
 
+#ifdef WITH_ECC
+// Check the curve and the point of an imported EC public key
+static CK_RV checkECPublicKeyTemplate(const CK_ATTRIBUTE* pTemplate, CK_ULONG ulCount)
+{
+	const CK_ATTRIBUTE* params = NULL;
+	const CK_ATTRIBUTE* point = NULL;
+	for (CK_ULONG i = 0; i < ulCount; ++i)
+	{
+		if (pTemplate[i].type == CKA_EC_PARAMS)
+			params = &pTemplate[i];
+		else if (pTemplate[i].type == CKA_EC_POINT)
+			point = &pTemplate[i];
+	}
+
+	// Missing attributes are reported by the attribute checks of the object
+	if (params == NULL || point == NULL)
+		return CKR_OK;
+
+	if (params->pValue == NULL_PTR || point->pValue == NULL_PTR)
+		return CKR_ATTRIBUTE_VALUE_INVALID;
+
+	AsymmetricAlgorithm* ecdsa = CryptoFactory::i()->getAsymmetricAlgorithm(AsymAlgo::ECDSA);
+	if (ecdsa == NULL) return CKR_GENERAL_ERROR;
+	ECPublicKey* publicKey = (ECPublicKey*) ecdsa->newPublicKey();
+	if (publicKey == NULL)
+	{
+		CryptoFactory::i()->recycleAsymmetricAlgorithm(ecdsa);
+		return CKR_HOST_MEMORY;
+	}
+
+	publicKey->setEC(ByteString((const unsigned char*) params->pValue, params->ulValueLen));
+	publicKey->setQ(ByteString((const unsigned char*) point->pValue, point->ulValueLen));
+	bool valid = publicKey->isValid();
+
+	ecdsa->recyclePublicKey(publicKey);
+	CryptoFactory::i()->recycleAsymmetricAlgorithm(ecdsa);
+
+	if (!valid)
+	{
+		INFO_MSG("CKA_EC_PARAMS and CKA_EC_POINT are not a valid EC public key");
+		return CKR_ATTRIBUTE_VALUE_INVALID;
+	}
+
+	return CKR_OK;
+}
+#endif
+
 /** Validate and save an object template, destroying the allocated object if saving fails. */
 CK_RV SoftHSM::CreateObject(CK_SESSION_HANDLE hSession, CK_ATTRIBUTE_PTR pTemplate, CK_ULONG ulCount, CK_OBJECT_HANDLE_PTR phObject, int op)
 {
@@ -15340,6 +15387,16 @@ CK_RV SoftHSM::CreateObject(CK_SESSION_HANDLE hSession, CK_ATTRIBUTE_PTR pTempla
 	{
 		attribs[attribsCount++] = saveAttribs[i];
 	}
+
+#ifdef WITH_ECC
+	// Refuse EC public keys that are not a valid point on a known curve
+	if (op == OBJECT_OP_CREATE && keyType == CKK_EC && objClass == CKO_PUBLIC_KEY)
+	{
+		rv = checkECPublicKeyTemplate(attribs, attribsCount);
+		if (rv != CKR_OK)
+			return rv;
+	}
+#endif
 
 #ifdef WITH_EDDSA
 	// Refuse Edwards keys that could never be used, instead of failing at first use
