@@ -5625,6 +5625,12 @@ static CK_RV MacSign(Session* session, CK_BYTE_PTR pData, CK_ULONG ulDataLen, CK
 	return CKR_OK;
 }
 
+// CKM_DSA takes a digest, PKCS#11 allows the output lengths of SHA-1 and SHA-2/SHA-3
+static bool checkDSADigestLength(CK_ULONG ulDataLen)
+{
+	return ulDataLen == 20 || ulDataLen == 28 || ulDataLen == 32 || ulDataLen == 48 || ulDataLen == 64;
+}
+
 #ifdef WITH_SLH_DSA
 // For HashSLH-DSA the input must be a digest of a specific length, matching the pre-hash function.
 static bool checkSLHDSADigestLength(const MechanismParam* mechanismParam, CK_ULONG ulDataLen)
@@ -5667,6 +5673,13 @@ static CK_RV AsymSign(Session* session, CK_BYTE_PTR pData, CK_ULONG ulDataLen, C
 	if (mechanism == AsymMech::RSA && ulDataLen > size)
 	{
 		ERROR_MSG("The data length (%lu) exceeds the key size (%lu)", ulDataLen, size);
+		session->resetOp();
+		return CKR_DATA_LEN_RANGE;
+	}
+
+	if (mechanism == AsymMech::DSA && !checkDSADigestLength(ulDataLen))
+	{
+		ERROR_MSG("The data length (%lu) is not a valid digest length", ulDataLen);
 		session->resetOp();
 		return CKR_DATA_LEN_RANGE;
 	}
@@ -7049,6 +7062,13 @@ static CK_RV AsymVerify(Session* session, CK_BYTE_PTR pData, CK_ULONG ulDataLen,
 		DEBUG_MSG("size: %lu, ulSignatureLen: %lu", size, ulSignatureLen);
 		session->resetOp();
 		return CKR_SIGNATURE_LEN_RANGE;
+	}
+
+	if (mechanism == AsymMech::DSA && !checkDSADigestLength(ulDataLen))
+	{
+		ERROR_MSG("The data length (%lu) is not a valid digest length", ulDataLen);
+		session->resetOp();
+		return CKR_DATA_LEN_RANGE;
 	}
 
 #ifdef WITH_SLH_DSA
