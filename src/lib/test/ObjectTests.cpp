@@ -3158,10 +3158,10 @@ void ObjectTests::testMalformedTokenAndPrivate()
 	CK_OBJECT_CLASS secretClass = CKO_SECRET_KEY;
 	CK_KEY_TYPE genericType = CKK_GENERIC_SECRET, aesType = CKK_AES;
 	CK_ULONG keyLen = 16, modulusBits = 1024;
-	CK_BYTE value[16] = { 0 };
+	CK_BYTE value[16] = { 0 }, iv[16] = { 0 };
 	CK_MECHANISM aesGen = { CKM_AES_KEY_GEN, NULL_PTR, 0 };
 	CK_MECHANISM rsaGen = { CKM_RSA_PKCS_KEY_PAIR_GEN, NULL_PTR, 0 };
-	CK_MECHANISM wrapMech = { CKM_AES_KEY_WRAP, NULL_PTR, 0 };
+	CK_MECHANISM wrapMech = { CKM_AES_CBC_PAD, iv, sizeof(iv) };
 	CK_KEY_DERIVATION_STRING_DATA data = { value, sizeof(value) };
 	CK_MECHANISM deriveMech = { CKM_CONCATENATE_BASE_AND_DATA, &data, sizeof(data) };
 
