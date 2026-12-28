@@ -133,6 +133,16 @@ void OSSLMLDSAPrivateKey::setSeed(const ByteString& inSeed)
 	}
 }
 
+// Derive the private key from its seed
+bool OSSLMLDSAPrivateKey::setFromSeed(unsigned long parameterSet, const ByteString& inSeed)
+{
+	EVP_PKEY* localPKey = OSSL::seed2pkey(OSSL::mldsaParameterSet2Name(parameterSet), OSSL_PKEY_PARAM_ML_DSA_SEED, inSeed);
+	if (localPKey == NULL) return false;
+	const bool ok = setFromOSSL(localPKey);
+	EVP_PKEY_free(localPKey);
+	return ok;
+}
+
 // Encode into PKCS#8 DER
 ByteString OSSLMLDSAPrivateKey::PKCS8Encode()
 {

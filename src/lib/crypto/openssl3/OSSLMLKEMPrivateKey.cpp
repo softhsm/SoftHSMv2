@@ -79,10 +79,6 @@ bool OSSLMLKEMPrivateKey::setFromOSSL(const EVP_PKEY* inMLKEMKEY)
 								osslSeed, sizeof(osslSeed), &osslSeed_len);
 	if(rv && osslSeed_len == 64) {
 		localSeed = ByteString(osslSeed, osslSeed_len);
-	} else {
-		ERROR_MSG("Could not get seed, rv: %d", rv);
-		OPENSSL_cleanse(osslSeed, sizeof(osslSeed));
-		return false;
 	}
 	
 	// let's use max priv length
@@ -143,6 +139,16 @@ void OSSLMLKEMPrivateKey::setSeed(const ByteString& inSeed)
 		EVP_PKEY_free(pkey);
 		pkey = NULL;
 	}
+}
+
+// Derive the private key from its seed
+bool OSSLMLKEMPrivateKey::setFromSeed(unsigned long parameterSet, const ByteString& inSeed)
+{
+	EVP_PKEY* localPKey = OSSL::seed2pkey(OSSL::mlkemParameterSet2Name(parameterSet), OSSL_PKEY_PARAM_ML_KEM_SEED, inSeed);
+	if (localPKey == NULL) return false;
+	const bool ok = setFromOSSL(localPKey);
+	EVP_PKEY_free(localPKey);
+	return ok;
 }
 
 // Encode into PKCS#8 DER

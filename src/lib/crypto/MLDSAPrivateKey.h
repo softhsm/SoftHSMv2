@@ -41,6 +41,9 @@ class MLDSAPrivateKey : public PrivateKey
 	virtual const ByteString& getValue() const;
 	virtual const ByteString& getSeed() const;
 
+	// Derive the private key from its seed
+	virtual bool setFromSeed(unsigned long parameterSet, const ByteString& seed) = 0;
+
 	// Serialisation
 	virtual ByteString serialise() const;
 	virtual bool deserialise(ByteString& serialised);

@@ -29,6 +29,9 @@ public:
 	static CK_RV getMLKEMPrivateKey(MLKEMPrivateKey* privateKey, Token* token, OSObject* key);
 	static CK_RV getMLKEMPublicKey(MLKEMPublicKey* publicKey, Token* token, OSObject* key);
 
+	// Check that the seed has the right length and belongs to the private key value
+	static CK_RV checkSeed(unsigned long parameterSet, const ByteString& seed, const ByteString& value);
+
 	static bool setMLKEMPrivateKey(OSObject* key, const ByteString &ber, Token* token, bool isPrivate);
 };
 

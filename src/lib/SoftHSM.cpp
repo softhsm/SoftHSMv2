@@ -15216,7 +15216,7 @@ static CK_ULONG getPQCKeyValueLength(CK_KEY_TYPE keyType, CK_OBJECT_CLASS objCla
 	}
 }
 
-// Check the parameter set and value length of an imported PQC key
+// Check the parameter set, value length and seed of an imported PQC key
 static CK_RV checkPQCKeyTemplate(CK_OBJECT_CLASS objClass, CK_KEY_TYPE keyType, CK_ATTRIBUTE_PTR pTemplate, CK_ULONG ulCount)
 {
 	bool known = false;
@@ -15227,6 +15227,7 @@ static CK_RV checkPQCKeyTemplate(CK_OBJECT_CLASS objClass, CK_KEY_TYPE keyType, 
 	CK_ULONG parameterSet = 0;
 	bool hasParameterSet = false;
 	const CK_ATTRIBUTE* value = NULL;
+	const CK_ATTRIBUTE* seed = NULL;
 	for (CK_ULONG i = 0; i < ulCount; ++i)
 	{
 		if (pTemplate[i].type == CKA_PARAMETER_SET)
@@ -15238,6 +15239,8 @@ static CK_RV checkPQCKeyTemplate(CK_OBJECT_CLASS objClass, CK_KEY_TYPE keyType, 
 		}
 		if (pTemplate[i].type == CKA_VALUE)
 			value = &pTemplate[i];
+		if (pTemplate[i].type == CKA_SEED)
+			seed = &pTemplate[i];
 	}
 	// Missing attributes are reported by the attribute checks of the object
 	if (!hasParameterSet)
@@ -15253,6 +15256,23 @@ static CK_RV checkPQCKeyTemplate(CK_OBJECT_CLASS objClass, CK_KEY_TYPE keyType, 
 	{
 		INFO_MSG("CKA_VALUE does not match the length of the parameter set");
 		return CKR_ATTRIBUTE_VALUE_INVALID;
+	}
+
+	// The seed is optional, an empty one counts as absent
+	if (objClass == CKO_PRIVATE_KEY && value != NULL && seed != NULL && seed->ulValueLen != 0)
+	{
+		if (seed->pValue == NULL)
+			return CKR_ATTRIBUTE_VALUE_INVALID;
+		ByteString seedBytes((const unsigned char*)seed->pValue, seed->ulValueLen);
+		ByteString valueBytes((const unsigned char*)value->pValue, value->ulValueLen);
+#ifdef WITH_ML_DSA
+		if (keyType == CKK_ML_DSA)
+			return MLDSAUtil::checkSeed(parameterSet, seedBytes, valueBytes);
+#endif
+#ifdef WITH_ML_KEM
+		if (keyType == CKK_ML_KEM)
+			return MLKEMUtil::checkSeed(parameterSet, seedBytes, valueBytes);
+#endif
 	}
 
 	return CKR_OK;

@@ -104,6 +104,10 @@ namespace OSSL
 #ifdef WITH_ML_KEM
 	const char* mlkemParameterSet2Name(unsigned long parameterSet);
 #endif
+#if defined(WITH_ML_DSA) || defined(WITH_ML_KEM)
+	// Derive an ML-DSA or ML-KEM key from its seed, NULL on failure
+	EVP_PKEY* seed2pkey(const char* name, const char* seedParam, const ByteString& seed);
+#endif
 }
 
 #endif // !_SOFTHSM_V2_OSSLUTIL_H

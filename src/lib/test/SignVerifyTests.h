@@ -61,6 +61,7 @@ class SignVerifyTests : public TestsBase
 #ifdef WITH_ML_DSA
 	CPPUNIT_TEST_PARAMETERIZED(testMLDSASignVerify, {CKP_ML_DSA_44, CKP_ML_DSA_65, CKP_ML_DSA_87});
 	CPPUNIT_TEST(testMLDSAImportLengths);
+	CPPUNIT_TEST(testMLDSAImportSeed);
 #endif
 #ifdef WITH_SLH_DSA
 	CPPUNIT_TEST(testSLHDSAImportLengths);
@@ -101,6 +102,7 @@ public:
 #ifdef WITH_ML_DSA
 	void testMLDSASignVerify(CK_ULONG parameterSet);
 	void testMLDSAImportLengths();
+	void testMLDSAImportSeed();
 #endif
 #ifdef WITH_SLH_DSA
 	void testSLHDSASignVerify(CK_ULONG parameterSet);

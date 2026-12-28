@@ -15,6 +15,7 @@
 #include "config.h"
 #include "TestsBase.h"
 #include <cppunit/extensions/HelperMacros.h>
+#include <vector>
 
 class EncapDecapTests : public TestsBase
 {
@@ -30,6 +31,8 @@ class EncapDecapTests : public TestsBase
 	CPPUNIT_TEST(testMLKEMDecapsulationCiphertextLengthIsZero);
 	CPPUNIT_TEST(testMLKEMDecapsulationCiphertextLengthIsWrong);
 	CPPUNIT_TEST(testMLKEMImportLengths);
+	CPPUNIT_TEST_PARAMETERIZED(testMLKEMImportWithoutSeed, {CKP_ML_KEM_512, CKP_ML_KEM_768, CKP_ML_KEM_1024});
+	CPPUNIT_TEST(testMLKEMImportSeed);
 #endif
 	CPPUNIT_TEST_SUITE_END();
 
@@ -45,11 +48,15 @@ public:
 	void testMLKEMDecapsulationCiphertextLengthIsZero();
 	void testMLKEMDecapsulationCiphertextLengthIsWrong();
 	void testMLKEMImportLengths();
+	void testMLKEMImportWithoutSeed(CK_ULONG parameterSet);
+	void testMLKEMImportSeed();
 #endif
 
 protected:
 #ifdef WITH_ML_KEM
 	CK_RV generateMLKEM(CK_ULONG parameterSet, CK_SESSION_HANDLE hSession, CK_BBOOL bTokenPuk, CK_BBOOL bPrivatePuk, CK_BBOOL bTokenPrk, CK_BBOOL bPrivatePrk, CK_OBJECT_HANDLE &hPuk, CK_OBJECT_HANDLE &hPrk);
+	void generateReadableMLKEM(CK_ULONG parameterSet, CK_SESSION_HANDLE session, CK_OBJECT_HANDLE& publicKey, std::vector<CK_BYTE>& value, std::vector<CK_BYTE>& seed);
+	std::vector<CK_BYTE> decapsulate(CK_SESSION_HANDLE session, CK_OBJECT_HANDLE privateKey, std::vector<CK_BYTE>& ciphertext);
 #endif
 
 };
