@@ -43,6 +43,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <string>
+#include <vector>
 #include "SignVerifyTests.h"
 #if defined(WITH_SLH_DSA) && !defined(P11_SHARED_LIBRARY)
 #include <openssl/evp.h>
@@ -2984,6 +2985,72 @@ void SignVerifyTests::testMLDSAImportLengths()
 			{CKA_VALUE, raw, length}
 		};
 		CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_TEMPLATE_INCOMPLETE), CRYPTOKI_F_PTR(C_CreateObject(session, incomplete, 3, &key)));
+	}
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR(C_CloseSession(session)));
+}
+
+/** CKA_SEED of an imported ML-DSA private key must have the right length and belong to CKA_VALUE. */
+void SignVerifyTests::testMLDSAImportSeed()
+{
+	CRYPTOKI_F_PTR(C_Finalize(NULL));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR(C_Initialize(NULL)));
+	CK_SESSION_HANDLE session;
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR(C_OpenSession(m_initializedTokenSlotID,
+		CKF_SERIAL_SESSION | CKF_RW_SESSION, NULL, NULL, &session)));
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR(C_Login(session, CKU_USER, m_userPin1, m_userPin1Length)));
+	CK_MECHANISM mechanism = {CKM_ML_DSA_KEY_PAIR_GEN, NULL, 0};
+	CK_ULONG generatedSet = CKP_ML_DSA_44;
+	CK_BBOOL bTrue = CK_TRUE, bFalse = CK_FALSE;
+	CK_ATTRIBUTE publicAttributes[] = {
+		{CKA_PARAMETER_SET, &generatedSet, sizeof(generatedSet)}
+	};
+	CK_ATTRIBUTE privateAttributes[] = {
+		{CKA_SENSITIVE, &bFalse, sizeof(bFalse)},
+		{CKA_EXTRACTABLE, &bTrue, sizeof(bTrue)}
+	};
+	CK_OBJECT_HANDLE publicKey = CK_INVALID_HANDLE, privateKey = CK_INVALID_HANDLE;
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR(C_GenerateKeyPair(session, &mechanism,
+		publicAttributes, 1, privateAttributes, 2, &publicKey, &privateKey)));
+	std::vector<CK_BYTE> value(2560), seed(32);
+	CK_ATTRIBUTE query[] = {
+		{CKA_VALUE, &value[0], (CK_ULONG)value.size()},
+		{CKA_SEED, &seed[0], (CK_ULONG)seed.size()}
+	};
+	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR(C_GetAttributeValue(session, privateKey, query, 2)));
+	std::vector<CK_BYTE> shortSeed(seed.begin(), seed.end() - 1);
+	std::vector<CK_BYTE> longSeed(seed);
+	longSeed.push_back(0);
+	std::vector<CK_BYTE> otherSeed(seed);
+	otherSeed[0] ^= 0x01;
+
+	CK_OBJECT_CLASS objectClass = CKO_PRIVATE_KEY;
+	CK_KEY_TYPE type = CKK_ML_DSA;
+	CK_ULONG parameterSet = CKP_ML_DSA_44;
+	struct {
+		CK_BYTE* seed;
+		CK_ULONG length;
+		CK_RV expected;
+	} cases[] = {
+		{ &seed[0], (CK_ULONG)seed.size(), CKR_OK },
+		{ NULL, 0, CKR_OK },
+		{ &shortSeed[0], (CK_ULONG)shortSeed.size(), CKR_ATTRIBUTE_VALUE_INVALID },
+		{ &longSeed[0], (CK_ULONG)longSeed.size(), CKR_ATTRIBUTE_VALUE_INVALID },
+		{ NULL, (CK_ULONG)seed.size(), CKR_ATTRIBUTE_VALUE_INVALID },
+		{ &otherSeed[0], (CK_ULONG)otherSeed.size(), CKR_TEMPLATE_INCONSISTENT }
+	};
+	for (const auto& c : cases)
+	{
+		CK_ATTRIBUTE attributes[] = {
+			{CKA_CLASS, &objectClass, sizeof(objectClass)},
+			{CKA_KEY_TYPE, &type, sizeof(type)},
+			{CKA_PARAMETER_SET, &parameterSet, sizeof(parameterSet)},
+			{CKA_VALUE, &value[0], (CK_ULONG)value.size()},
+			{CKA_SEED, c.seed, c.length}
+		};
+		CK_OBJECT_HANDLE key = CK_INVALID_HANDLE;
+		CPPUNIT_ASSERT_EQUAL(c.expected, CRYPTOKI_F_PTR(C_CreateObject(session, attributes, 5, &key)));
+		if (c.expected == CKR_OK)
+			CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR(C_DestroyObject(session, key)));
 	}
 	CPPUNIT_ASSERT_EQUAL(CK_RV(CKR_OK), CRYPTOKI_F_PTR(C_CloseSession(session)));
 }

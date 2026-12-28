@@ -12,6 +12,8 @@
 #include "config.h"
 #ifdef WITH_ML_KEM
 #include "MLKEMUtil.h"
+#include "MLKEMParameters.h"
+#include "log.h"
 
 /*static*/ CK_RV MLKEMUtil::getMLKEMPrivateKey(MLKEMPrivateKey* privateKey, Token* token, OSObject* key)
 {
@@ -39,7 +41,8 @@
 		seed = key->getByteStringValue(CKA_SEED);
 	}
 
-	if (seed.size() != 64)
+	// The seed is optional
+	if (seed.size() != 0 && seed.size() != MLKEMParameters::ML_KEM_SEED_LENGTH)
 	{
 		return CKR_ATTRIBUTE_VALUE_INVALID;
 	}
@@ -49,7 +52,7 @@
 	DEBUG_MSG("--getMLKEMPrivateKey() MLKEM private key parameter set: %lu", privateKey->getParameterSet());
 	DEBUG_MSG("--getMLKEMPrivateKey() MLKEM private key value size: %lu", value.size());
 	DEBUG_MSG("--getMLKEMPrivateKey() MLKEM private key seed size: %lu", seed.size());
-	if (privateKey->getParameterSet() == 0UL || seed.size() == 0)
+	if (privateKey->getParameterSet() == 0UL)
 	{
 		return CKR_ATTRIBUTE_VALUE_INVALID;
 	}
@@ -87,6 +90,40 @@
 	}
 
 	return CKR_OK;
+}
+
+/*static*/ CK_RV MLKEMUtil::checkSeed(unsigned long parameterSet, const ByteString& seed, const ByteString& value)
+{
+	if (seed.size() != MLKEMParameters::ML_KEM_SEED_LENGTH)
+	{
+		INFO_MSG("CKA_SEED is not %lu bytes", MLKEMParameters::ML_KEM_SEED_LENGTH);
+		return CKR_ATTRIBUTE_VALUE_INVALID;
+	}
+
+	AsymmetricAlgorithm* mlkem = CryptoFactory::i()->getAsymmetricAlgorithm(AsymAlgo::MLKEM);
+	if (mlkem == NULL) return CKR_GENERAL_ERROR;
+	MLKEMPrivateKey* priv = (MLKEMPrivateKey*)mlkem->newPrivateKey();
+	if (priv == NULL)
+	{
+		CryptoFactory::i()->recycleAsymmetricAlgorithm(mlkem);
+		return CKR_HOST_MEMORY;
+	}
+
+	CK_RV rv = CKR_OK;
+	if (!priv->setFromSeed(parameterSet, seed))
+	{
+		rv = CKR_GENERAL_ERROR;
+	}
+	else if (priv->getValue() != value)
+	{
+		INFO_MSG("CKA_SEED does not belong to CKA_VALUE");
+		rv = CKR_TEMPLATE_INCONSISTENT;
+	}
+
+	mlkem->recyclePrivateKey(priv);
+	CryptoFactory::i()->recycleAsymmetricAlgorithm(mlkem);
+
+	return rv;
 }
 
 /*static*/ bool MLKEMUtil::setMLKEMPrivateKey(OSObject* key, const ByteString &ber, Token* token, bool isPrivate)

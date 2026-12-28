@@ -13,6 +13,7 @@
 #ifdef WITH_ML_DSA
 #include "MLDSAUtil.h"
 #include "MLDSAMechanismParam.h"
+#include "log.h"
 
 /*static*/ CK_RV MLDSAUtil::getMLDSAPrivateKey(MLDSAPrivateKey* privateKey, Token* token, OSObject* key)
 {
@@ -72,6 +73,40 @@
 	publicKey->setValue(value);
 
 	return CKR_OK;
+}
+
+/*static*/ CK_RV MLDSAUtil::checkSeed(unsigned long parameterSet, const ByteString& seed, const ByteString& value)
+{
+	if (seed.size() != MLDSAParameters::ML_DSA_SEED_LENGTH)
+	{
+		INFO_MSG("CKA_SEED is not %lu bytes", MLDSAParameters::ML_DSA_SEED_LENGTH);
+		return CKR_ATTRIBUTE_VALUE_INVALID;
+	}
+
+	AsymmetricAlgorithm* mldsa = CryptoFactory::i()->getAsymmetricAlgorithm(AsymAlgo::MLDSA);
+	if (mldsa == NULL) return CKR_GENERAL_ERROR;
+	MLDSAPrivateKey* priv = (MLDSAPrivateKey*)mldsa->newPrivateKey();
+	if (priv == NULL)
+	{
+		CryptoFactory::i()->recycleAsymmetricAlgorithm(mldsa);
+		return CKR_HOST_MEMORY;
+	}
+
+	CK_RV rv = CKR_OK;
+	if (!priv->setFromSeed(parameterSet, seed))
+	{
+		rv = CKR_GENERAL_ERROR;
+	}
+	else if (priv->getValue() != value)
+	{
+		INFO_MSG("CKA_SEED does not belong to CKA_VALUE");
+		rv = CKR_TEMPLATE_INCONSISTENT;
+	}
+
+	mldsa->recyclePrivateKey(priv);
+	CryptoFactory::i()->recycleAsymmetricAlgorithm(mldsa);
+
+	return rv;
 }
 
 /*static*/ bool MLDSAUtil::setMLDSAPrivateKey(OSObject* key, const ByteString &ber, Token* token, bool isPrivate)

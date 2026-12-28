@@ -48,6 +48,9 @@ public:
 	virtual void setValue(const ByteString& value);
 	virtual void setSeed(const ByteString& seed);
 	
+	// Derive the private key from its seed
+	virtual bool setFromSeed(unsigned long parameterSet, const ByteString& seed);
+
 	// Encode into PKCS#8 DER
 	virtual ByteString PKCS8Encode();
 

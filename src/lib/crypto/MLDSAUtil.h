@@ -30,6 +30,9 @@ public:
 	static CK_RV getMLDSAPrivateKey(MLDSAPrivateKey* privateKey, Token* token, OSObject* key);
 	static CK_RV getMLDSAPublicKey(MLDSAPublicKey* publicKey, Token* token, OSObject* key);
 
+	// Check that the seed has the right length and belongs to the private key value
+	static CK_RV checkSeed(unsigned long parameterSet, const ByteString& seed, const ByteString& value);
+
 	static bool setMLDSAPrivateKey(OSObject* key, const ByteString &ber, Token* token, bool isPrivate);
 
 	static CK_RV setHedge(CK_HEDGE_TYPE inHedgeType, Hedge::Type* outHedgeType);

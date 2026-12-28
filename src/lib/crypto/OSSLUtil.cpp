@@ -47,6 +47,10 @@
 #ifdef WITH_ML_KEM
 #include "MLKEMParameters.h"
 #endif
+#if defined(WITH_ML_DSA) || defined(WITH_ML_KEM)
+#include <openssl/core_dispatch.h>
+#include <openssl/params.h>
+#endif
 
 #include <openssl/asn1.h>
 #include <openssl/dsa.h>
@@ -497,5 +501,30 @@ const char* OSSL::mlkemParameterSet2Name(unsigned long parameterSet) {
 	}
 
 	return NULL;
+}
+#endif
+
+#if defined(WITH_ML_DSA) || defined(WITH_ML_KEM)
+// Derive an ML-DSA or ML-KEM key from its seed, NULL on failure
+EVP_PKEY* OSSL::seed2pkey(const char* name, const char* seedParam, const ByteString& seed)
+{
+	if (name == NULL) return NULL;
+
+	OSSL_PARAM params[2];
+	params[0] = OSSL_PARAM_construct_octet_string(seedParam, (void*) seed.const_byte_str(), seed.size());
+	params[1] = OSSL_PARAM_construct_end();
+
+	EVP_PKEY_CTX* ctx = EVP_PKEY_CTX_new_from_name(NULL, name, NULL);
+	EVP_PKEY* pkey = NULL;
+	if (ctx == NULL ||
+	    EVP_PKEY_fromdata_init(ctx) <= 0 ||
+	    EVP_PKEY_fromdata(ctx, &pkey, OSSL_KEYMGMT_SELECT_PRIVATE_KEY, params) <= 0)
+	{
+		ERROR_MSG("Could not derive the %s key from its seed", name);
+		pkey = NULL;
+	}
+	EVP_PKEY_CTX_free(ctx);
+
+	return pkey;
 }
 #endif
