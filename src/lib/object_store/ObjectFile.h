@@ -116,13 +116,13 @@ private:
 	// Refresh the object if necessary
 	void refresh(bool isFirstTime = false);
 
-	// Write the object to background storage
+	// Write the object to background storage; the caller must hold the object mutex
 	void store(bool isCommit = false);
 
 	// Store subroutine
 	bool writeAttributes(File &objectFile);
 
-	// Discard the cached attributes
+	// Discard the cached attributes; the caller must hold the object mutex
 	void discardAttributes();
 
 	// The path to the file

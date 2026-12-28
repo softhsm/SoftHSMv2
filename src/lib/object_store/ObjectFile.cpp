@@ -74,6 +74,8 @@ ObjectFile::ObjectFile(OSToken* parent, std::string inPath, int inUmask, std::st
 		DEBUG_MSG("Created new object %s", path.c_str());
 
 		// Create an empty object file
+		MutexLocker lock(objectMutex);
+
 		store();
 	}
 
@@ -82,7 +84,11 @@ ObjectFile::ObjectFile(OSToken* parent, std::string inPath, int inUmask, std::st
 // Destructor
 ObjectFile::~ObjectFile()
 {
-	discardAttributes();
+	{
+		MutexLocker lock(objectMutex);
+
+		discardAttributes();
+	}
 
 	if (gen != NULL)
 	{
@@ -208,6 +214,8 @@ CK_ATTRIBUTE_TYPE ObjectFile::nextAttributeType(CK_ATTRIBUTE_TYPE type)
 // Set the specified attribute
 bool ObjectFile::setAttribute(CK_ATTRIBUTE_TYPE type, const OSAttribute& attribute)
 {
+	MutexLocker lock(objectMutex);
+
 	if (!valid)
 	{
 		DEBUG_MSG("Cannot update invalid object %s", path.c_str());
@@ -215,18 +223,14 @@ bool ObjectFile::setAttribute(CK_ATTRIBUTE_TYPE type, const OSAttribute& attribu
 		return false;
 	}
 
+	if (attributes[type] != NULL)
 	{
-		MutexLocker lock(objectMutex);
+		delete attributes[type];
 
-		if (attributes[type] != NULL)
-		{
-			delete attributes[type];
-
-			attributes[type] = NULL;
-		}
-
-		attributes[type] = new OSAttribute(attribute);
+		attributes[type] = NULL;
 	}
+
+	attributes[type] = new OSAttribute(attribute);
 
 	store();
 
@@ -236,6 +240,8 @@ bool ObjectFile::setAttribute(CK_ATTRIBUTE_TYPE type, const OSAttribute& attribu
 // Delete the specified attribute
 bool ObjectFile::deleteAttribute(CK_ATTRIBUTE_TYPE type)
 {
+	MutexLocker lock(objectMutex);
+
 	if (!valid)
 	{
 		DEBUG_MSG("Cannot update invalid object %s", path.c_str());
@@ -243,19 +249,15 @@ bool ObjectFile::deleteAttribute(CK_ATTRIBUTE_TYPE type)
 		return false;
 	}
 
+	if (attributes[type] == NULL)
 	{
-		MutexLocker lock(objectMutex);
+		DEBUG_MSG("Cannot delete attribute that doesn't exist in object %s", path.c_str());
 
-		if (attributes[type] == NULL)
-		{
-			DEBUG_MSG("Cannot delete attribute that doesn't exist in object %s", path.c_str());
-
-			return false;
-		}
-
-		delete attributes[type];
-		attributes.erase(type);
+		return false;
 	}
+
+	delete attributes[type];
+	attributes.erase(type);
 
 	store();
 
@@ -267,6 +269,8 @@ bool ObjectFile::isValid()
 {
 	refresh();
 
+	MutexLocker lock(objectMutex);
+
 	return valid;
 }
 
@@ -277,6 +281,8 @@ void ObjectFile::invalidate()
 {
 	DEBUG_MSG("Object %s invalidated", path.c_str());
 
+	MutexLocker lock(objectMutex);
+
 	valid = false;
 
 	discardAttributes();
@@ -285,19 +291,35 @@ void ObjectFile::invalidate()
 // Refresh the object if necessary
 void ObjectFile::refresh(bool isFirstTime /* = false */)
 {
-	// Check if we're in the middle of a transaction
+	// Refresh the associated token if set
+	if (!isFirstTime && (token != NULL))
+	{
+		{
+			MutexLocker lock(objectMutex);
+
+			if (inTransaction)
+			{
+				DEBUG_MSG("The object is in a transaction");
+
+				return;
+			}
+		}
+
+		// This may cause this instance to become invalid, which takes
+		// the object mutex, so the mutex cannot be held here
+		token->index();
+	}
+
+	// Held until the attributes are read back, so that other threads never
+	// see an object without its attributes
+	MutexLocker lock(objectMutex);
+
+	// A transaction may have started since; reloading would discard its changes
 	if (inTransaction)
 	{
 		DEBUG_MSG("The object is in a transaction");
 
 		return;
-	}
-
-	// Refresh the associated token if set
-	if (!isFirstTime && (token != NULL))
-	{
-		// This may cause this instance to become invalid
-		token->index();
 	}
 
 	// Check the generation
@@ -334,8 +356,6 @@ void ObjectFile::refresh(bool isFirstTime /* = false */)
 
 	// Discard the existing set of attributes
 	discardAttributes();
-
-	MutexLocker lock(objectMutex);
 
 	// Read back the generation number
 	unsigned long curGen;
@@ -690,7 +710,6 @@ void ObjectFile::store(bool isCommit /* = false */)
 	objectFile.lock();
 
 	if (!isCommit) {
-		MutexLocker lock(objectMutex);
 		File lockFile(lockpath, umask, false, true, true);
 
 		if (!writeAttributes(objectFile))
@@ -720,8 +739,6 @@ void ObjectFile::store(bool isCommit /* = false */)
 // Discard the cached attributes
 void ObjectFile::discardAttributes()
 {
-	MutexLocker lock(objectMutex);
-
 	std::map<CK_ATTRIBUTE_TYPE, OSAttribute*> cleanUp = attributes;
 	attributes.clear();
 
