@@ -24,6 +24,10 @@ public:
 	// Classify a CKA_EC_PARAMS value, either a DER encoded OID or a curve name
 	// as PrintableString, as Ed25519/Ed448 (Edwards) or X25519/X448 (Montgomery)
 	static CurveFamily getCurveFamily(const ByteString& ecParams);
+
+	// Whether the curve is one of X25519/X448 that this build can generate and use:
+	// X448 comes with Ed448, which not every crypto library has
+	static bool isSupported(const ByteString& ecParams);
 };
 
 #endif // !_SOFTHSM_V2_MONTGOMERYUTIL_H

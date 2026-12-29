@@ -14,6 +14,26 @@
 #include "MontgomeryUtil.h"
 #include <string.h>
 
+/*static*/ bool MontgomeryUtil::isSupported(const ByteString& ecParams)
+{
+	if (getCurveFamily(ecParams) != Montgomery)
+		return false;
+
+#ifndef WITH_ED448
+	// id-X448 is 1.3.101.111, or the name curve448
+	static const unsigned char x448Oid[] = { 0x06, 0x03, 0x2b, 0x65, 0x6f };
+	static const char x448Name[] = "curve448";
+	const unsigned char* der = ecParams.const_byte_str();
+	size_t len = ecParams.size();
+	if (len == sizeof(x448Oid) && memcmp(der, x448Oid, len) == 0)
+		return false;
+	if (len == sizeof(x448Name) + 1 && der[0] == 0x13 && memcmp(der + 2, x448Name, sizeof(x448Name) - 1) == 0)
+		return false;
+#endif
+
+	return true;
+}
+
 /*static*/ MontgomeryUtil::CurveFamily MontgomeryUtil::getCurveFamily(const ByteString& ecParams)
 {
 	// id-X25519, id-X448, id-Ed25519, id-Ed448: 1.3.101.{110,111,112,113}

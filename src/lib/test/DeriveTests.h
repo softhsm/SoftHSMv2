@@ -52,6 +52,9 @@ class DeriveTests : public TestsBase
 	CPPUNIT_TEST_PARAMETERIZED(testMontgomeryUnsupportedUses, {"X25519", "X448"});
 	CPPUNIT_TEST_PARAMETERIZED(testMontgomeryCurveChecks, {"X25519", "X448"});
 	CPPUNIT_TEST_PARAMETERIZED(testMontgomeryTokenPersistence, {"X25519", "X448"});
+	CPPUNIT_TEST_PARAMETERIZED(testMontgomeryDeriveValueLen, {"X25519", "X448"});
+	CPPUNIT_TEST_PARAMETERIZED(testMontgomeryUnwrapPaddedPkcs8, {"X25519", "X448"});
+	CPPUNIT_TEST(testMontgomeryX448Unsupported);
 	CPPUNIT_TEST_PARAMETERIZED(testMontgomeryWrapUnwrap, {"X25519", "X448"});
 	CPPUNIT_TEST_PARAMETERIZED(testMontgomeryDeriveRFC7748, {"X25519", "X448"});
 	CPPUNIT_TEST_PARAMETERIZED(testMontgomeryWrapKnownAnswer, {"X25519", "X448"});
@@ -78,6 +81,9 @@ public:
 	void testMontgomeryUnsupportedUses(const char* alg);
 	void testMontgomeryCurveChecks(const char* alg);
 	void testMontgomeryTokenPersistence(const char* alg);
+	void testMontgomeryDeriveValueLen(const char* alg);
+	void testMontgomeryUnwrapPaddedPkcs8(const char* alg);
+	void testMontgomeryX448Unsupported();
 	void testMontgomeryWrapUnwrap(const char* alg);
 	void testMontgomeryDeriveRFC7748(const char* alg);
 	void testMontgomeryWrapKnownAnswer(const char* alg);

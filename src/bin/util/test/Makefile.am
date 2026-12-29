@@ -22,7 +22,7 @@ AUTOMAKE_OPTIONS =		subdir-objects
 EXTRA_DIST =			$(srcdir)/CMakeLists.txt \
 				$(srcdir)/test-common.sh \
 				$(srcdir)/import-key-test-common.sh \
-				$(srcdir)/eddsa-import-key-test-common.sh \
+				$(srcdir)/import-eddsa-key-test-common.sh \
 				$(srcdir)/ed25519-import-key-test.sh \
 				$(srcdir)/x25519-import-key-test.sh \
 				$(srcdir)/ed448-import-key-test.sh \

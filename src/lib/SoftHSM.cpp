@@ -8925,6 +8925,42 @@ CK_RV SoftHSM::UnwrapMechRsaAesKw
 	return rv;
 }
 
+#ifdef WITH_EDDSA
+// CKM_AES_KEY_WRAP wraps multiples of 8 bytes only, so a PKCS#8 value gets zero bytes behind
+// its DER encoding when it is wrapped. Cut them off when the DER encoding is complete and only
+// zeros follow it; anything else is left to the strict PKCS#8 decoder.
+static void stripZeroPaddingAfterDer(ByteString& keydata)
+{
+	const unsigned char* p = keydata.const_byte_str();
+	size_t size = keydata.size();
+	if (size < 2 || p[0] != 0x30)
+		return;
+
+	size_t hdr = 2;
+	size_t len = p[1];
+	if (len >= 0x80)
+	{
+		size_t n = len & 0x7f;
+		if (n == 0 || n > 4 || size < 2 + n)
+			return;
+		len = 0;
+		for (size_t i = 0; i < n; i++)
+			len = (len << 8) | p[2 + i];
+		hdr = 2 + n;
+	}
+	if (len > size - hdr)
+		return;
+
+	size_t total = hdr + len;
+	for (size_t i = total; i < size; i++)
+	{
+		if (p[i] != 0)
+			return;
+	}
+	keydata.resize(total);
+}
+#endif
+
 // Unwrap the specified key using the specified unwrapping key
 /** Unwrap key material and create an object subject to the supplied attribute template. */
 CK_RV SoftHSM::C_UnwrapKey
@@ -9255,6 +9291,7 @@ CK_RV SoftHSM::C_UnwrapKey
 			}
 			else if (keyType == CKK_EC_MONTGOMERY)
 			{
+				stripZeroPaddingAfterDer(keydata);
 				bOK = bOK && setMontgomeryPrivateKey(osobject, keydata, token, isPrivate != CK_FALSE);
 			}
 #endif
@@ -12590,6 +12627,13 @@ CK_RV SoftHSM::generateMontgomery
 		return CKR_CURVE_NOT_SUPPORTED;
 	}
 
+	// The backend may lack X448, it comes with Ed448
+	if (!MontgomeryUtil::isSupported(params))
+	{
+		INFO_MSG("The curve in pPublicKeyTemplate is not supported by the crypto library");
+		return CKR_CURVE_NOT_SUPPORTED;
+	}
+
 	// Set the parameters
 	MontgomeryParameters p;
 	p.setEC(params);
@@ -12662,7 +12706,7 @@ CK_RV SoftHSM::generateMontgomery
 				ByteString value;
 				if (isPublicKeyPrivate)
 				{
-					token->encrypt(pub->getA(), value);
+					bOK = bOK && token->encrypt(pub->getA(), value);
 				}
 				else
 				{
@@ -12755,8 +12799,8 @@ CK_RV SoftHSM::generateMontgomery
 				ByteString value;
 				if (isPrivateKeyPrivate)
 				{
-					token->encrypt(priv->getEC(), group);
-					token->encrypt(priv->getK(), value);
+					bOK = bOK && token->encrypt(priv->getEC(), group);
+					bOK = bOK && token->encrypt(priv->getK(), value);
 				}
 				else
 				{
@@ -15182,6 +15226,9 @@ CK_RV SoftHSM::deriveMontgomery
 			}
 			else
 			{
+				// Store the resolved length: the template may leave CKA_VALUE_LEN out or zero
+				if (osobject->attributeExists(CKA_VALUE_LEN))
+					bOK = bOK && osobject->setAttribute(CKA_VALUE_LEN, (unsigned long)byteLen);
 				// Truncate value when requested, remove from the leading end
 				if (byteLen < secretValue.size())
 					secretValue.split(secretValue.size() - byteLen);
@@ -15221,8 +15268,8 @@ CK_RV SoftHSM::deriveMontgomery
 
 				if (isPrivate)
 				{
-					token->encrypt(secretValue, value);
-					token->encrypt(plainKCV, kcv);
+					bOK = bOK && token->encrypt(secretValue, value);
+					bOK = bOK && token->encrypt(plainKCV, kcv);
 				}
 				else
 				{
@@ -16966,17 +17013,17 @@ bool SoftHSM::setMontgomeryPrivateKey(OSObject* key, const ByteString &ber, Toke
 	// EC Private Key Attributes
 	ByteString group;
 	ByteString value;
+	bool bOK = true;
 	if (isPrivate)
 	{
-		token->encrypt(((MontgomeryPrivateKey*)priv)->getEC(), group);
-		token->encrypt(((MontgomeryPrivateKey*)priv)->getK(), value);
+		bOK = bOK && token->encrypt(((MontgomeryPrivateKey*)priv)->getEC(), group);
+		bOK = bOK && token->encrypt(((MontgomeryPrivateKey*)priv)->getK(), value);
 	}
 	else
 	{
 		group = ((MontgomeryPrivateKey*)priv)->getEC();
 		value = ((MontgomeryPrivateKey*)priv)->getK();
 	}
-	bool bOK = true;
 	bOK = bOK && key->setAttribute(CKA_EC_PARAMS, group);
 	bOK = bOK && key->setAttribute(CKA_VALUE, value);
 

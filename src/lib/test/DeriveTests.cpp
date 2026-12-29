@@ -1210,9 +1210,11 @@ void DeriveTests::testMontgomeryUnsupportedUses(const char* alg)
 		CPPUNIT_ASSERT(rv == CKR_KEY_TYPE_INCONSISTENT);
 		rv = CRYPTOKI_F_PTR( C_VerifyInit(hSession, &eddsa, hVerifyKey) );
 		CPPUNIT_ASSERT(rv == CKR_KEY_TYPE_INCONSISTENT);
+#ifdef WITH_ECC
 		CK_MECHANISM ecdsa = { CKM_ECDSA, NULL_PTR, 0 };
 		rv = CRYPTOKI_F_PTR( C_SignInit(hSession, &ecdsa, hSignKey) );
 		CPPUNIT_ASSERT(rv == CKR_KEY_TYPE_INCONSISTENT);
+#endif
 	}
 
 	// ECDH needs a private key
@@ -1293,6 +1295,7 @@ void DeriveTests::testMontgomeryCurveChecks(const char* alg)
 	rv = generateMontgomeryKeyPairWith(CKM_EC_EDWARDS_KEY_PAIR_GEN, CKK_EC_MONTGOMERY, ed25519, hSession, hPuk, hPrk);
 	CPPUNIT_ASSERT(rv == CKR_TEMPLATE_INCONSISTENT);
 
+#ifdef WITH_ECC
 	// PKCS#11 3.0, 6.3.10 and 6.3.11: the generic EC mechanism fails for these curves
 	std::vector<CK_BYTE> montgomeryName = { 0x13, 0x0a, 'c', 'u', 'r', 'v', 'e', '2', '5', '5', '1', '9' };
 	rv = generateMontgomeryKeyPairWith(CKM_EC_KEY_PAIR_GEN, CKK_EC, montgomery, hSession, hPuk, hPrk);
@@ -1309,6 +1312,7 @@ void DeriveTests::testMontgomeryCurveChecks(const char* alg)
 	// ... while an ordinary curve still works
 	rv = generateMontgomeryKeyPairWith(CKM_EC_KEY_PAIR_GEN, CKK_EC, p256, hSession, hPuk, hPrk);
 	CPPUNIT_ASSERT(rv == CKR_OK);
+#endif
 
 	// The curve is required
 	CK_MECHANISM gen = { CKM_EC_MONTGOMERY_KEY_PAIR_GEN, NULL_PTR, 0 };
@@ -2022,6 +2026,163 @@ void DeriveTests::testMontgomeryWrapRSA(const char* alg)
 	CPPUNIT_ASSERT(rv == CKR_KEY_NOT_WRAPPABLE);
 #endif
 }
+
+// The length of a derived key is stored when the template leaves it to the mechanism
+void DeriveTests::testMontgomeryDeriveValueLen(const char* alg)
+{
+#ifndef WITH_ED448
+	if (strcmp(alg, "X448") == 0)
+		return;
+#endif
+	CK_SESSION_HANDLE hSession = openMontgomerySession();
+	const MontgomeryVectors v = montgomeryVectors(alg);
+	CK_OBJECT_HANDLE hPrk = createMontgomeryPrivate(hSession, alg, v.alicePriv, CK_FALSE, CK_TRUE, CK_TRUE);
+
+	CK_ECDH1_DERIVE_PARAMS parms = { CKD_NULL, 0, NULL_PTR, (CK_ULONG)v.bobPub.size(), (CK_BYTE_PTR)&v.bobPub[0] };
+	CK_MECHANISM ecdh = { CKM_ECDH1_DERIVE, &parms, sizeof(parms) };
+	CK_OBJECT_CLASS keyClass = CKO_SECRET_KEY;
+	CK_KEY_TYPE secretType = CKK_GENERIC_SECRET;
+	CK_BBOOL bFalse = CK_FALSE;
+	CK_BBOOL bTrue = CK_TRUE;
+	CK_ULONG zeroLen = 0;
+	CK_ULONG sixteen = 16;
+
+	// No length in the template, then zero, then a requested one
+	CK_ATTRIBUTE noLen[] = {
+		{ CKA_CLASS, &keyClass, sizeof(keyClass) },
+		{ CKA_KEY_TYPE, &secretType, sizeof(secretType) },
+		{ CKA_SENSITIVE, &bFalse, sizeof(bFalse) },
+		{ CKA_EXTRACTABLE, &bTrue, sizeof(bTrue) }
+	};
+	CK_ATTRIBUTE zeroAttribs[] = {
+		{ CKA_CLASS, &keyClass, sizeof(keyClass) },
+		{ CKA_KEY_TYPE, &secretType, sizeof(secretType) },
+		{ CKA_SENSITIVE, &bFalse, sizeof(bFalse) },
+		{ CKA_EXTRACTABLE, &bTrue, sizeof(bTrue) },
+		{ CKA_VALUE_LEN, &zeroLen, sizeof(zeroLen) }
+	};
+	CK_ATTRIBUTE sixteenAttribs[] = {
+		{ CKA_CLASS, &keyClass, sizeof(keyClass) },
+		{ CKA_KEY_TYPE, &secretType, sizeof(secretType) },
+		{ CKA_SENSITIVE, &bFalse, sizeof(bFalse) },
+		{ CKA_EXTRACTABLE, &bTrue, sizeof(bTrue) },
+		{ CKA_VALUE_LEN, &sixteen, sizeof(sixteen) }
+	};
+
+	CK_OBJECT_HANDLE hKey = CK_INVALID_HANDLE;
+	CK_RV rv = CRYPTOKI_F_PTR( C_DeriveKey(hSession, &ecdh, hPrk, noLen, 4, &hKey) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	CPPUNIT_ASSERT(getAttr(hSession, hKey, CKA_VALUE) == v.shared);
+	CPPUNIT_ASSERT(getUlongAttr(getAttr(hSession, hKey, CKA_VALUE_LEN)) == v.shared.size());
+
+	hKey = CK_INVALID_HANDLE;
+	rv = CRYPTOKI_F_PTR( C_DeriveKey(hSession, &ecdh, hPrk, zeroAttribs, 5, &hKey) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	CPPUNIT_ASSERT(getAttr(hSession, hKey, CKA_VALUE) == v.shared);
+	CPPUNIT_ASSERT(getUlongAttr(getAttr(hSession, hKey, CKA_VALUE_LEN)) == v.shared.size());
+
+	// A requested length cuts the secret from the leading end and is what is reported
+	hKey = CK_INVALID_HANDLE;
+	rv = CRYPTOKI_F_PTR( C_DeriveKey(hSession, &ecdh, hPrk, sixteenAttribs, 5, &hKey) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	CPPUNIT_ASSERT(getAttr(hSession, hKey, CKA_VALUE) == std::vector<CK_BYTE>(v.shared.end() - 16, v.shared.end()));
+	CPPUNIT_ASSERT(getUlongAttr(getAttr(hSession, hKey, CKA_VALUE_LEN)) == 16);
+}
+
+// A PKCS#8 value may carry (empty) optional attributes. CKM_AES_KEY_WRAP then pads it with zeros
+// to a multiple of 8 bytes, which are not part of the key.
+void DeriveTests::testMontgomeryUnwrapPaddedPkcs8(const char* alg)
+{
+#ifndef WITH_ED448
+	if (strcmp(alg, "X448") == 0)
+		return;
+#endif
+#ifdef HAVE_AES_KEY_WRAP
+	CK_SESSION_HANDLE hSession = openMontgomerySession();
+	const MontgomeryVectors v = montgomeryVectors(alg);
+	const bool x25519 = strcmp(alg, "X25519") == 0;
+	CK_RV rv;
+
+	// PrivateKeyInfo, version 0, the curve, the key in an OCTET STRING in an OCTET STRING, and an
+	// empty [0] IMPLICIT Attributes: 50 bytes for X25519, 74 for X448
+	std::vector<CK_BYTE> pkcs8;
+	if (x25519)
+	{
+		CK_BYTE head[] = { 0x30, 0x30, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x6e, 0x04, 0x22, 0x04, 0x20 };
+		pkcs8.assign(head, head + sizeof(head));
+	}
+	else
+	{
+		CK_BYTE head[] = { 0x30, 0x48, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x6f, 0x04, 0x3a, 0x04, 0x38 };
+		pkcs8.assign(head, head + sizeof(head));
+	}
+	pkcs8.insert(pkcs8.end(), v.alicePriv.begin(), v.alicePriv.end());
+	pkcs8.push_back(0xa0);
+	pkcs8.push_back(0x00);
+	CPPUNIT_ASSERT(pkcs8.size() % 8 != 0);
+
+	CK_OBJECT_HANDLE hKek = createAesWrapKey(hSession, wrapKekValue(), CK_TRUE, CK_TRUE);
+	CK_MECHANISM wrap = { CKM_AES_KEY_WRAP, NULL_PTR, 0 };
+	CK_OBJECT_CLASS secretClass = CKO_SECRET_KEY;
+	CK_KEY_TYPE genericType = CKK_GENERIC_SECRET;
+	CK_BBOOL bFalse = CK_FALSE;
+	CK_BBOOL bTrue = CK_TRUE;
+
+	// The zero padded value, and one whose padding is not all zero
+	for (int variant = 0; variant < 2; variant++)
+	{
+		std::vector<CK_BYTE> padded = pkcs8;
+		while (padded.size() % 8 != 0)
+			padded.push_back(0x00);
+		if (variant == 1)
+			padded[padded.size() - 1] = 0x01;
+
+		// Wrapping a generic secret key of that value gives the wrapped value
+		CK_ATTRIBUTE blobAttribs[] = {
+			{ CKA_CLASS, &secretClass, sizeof(secretClass) },
+			{ CKA_KEY_TYPE, &genericType, sizeof(genericType) },
+			{ CKA_TOKEN, &bFalse, sizeof(bFalse) },
+			{ CKA_SENSITIVE, &bFalse, sizeof(bFalse) },
+			{ CKA_EXTRACTABLE, &bTrue, sizeof(bTrue) },
+			{ CKA_VALUE, &padded[0], padded.size() }
+		};
+		CK_OBJECT_HANDLE hBlob = CK_INVALID_HANDLE;
+		rv = CRYPTOKI_F_PTR( C_CreateObject(hSession, blobAttribs, 6, &hBlob) );
+		CPPUNIT_ASSERT(rv == CKR_OK);
+		CK_BYTE wrapped[256];
+		CK_ULONG wrappedLen = sizeof(wrapped);
+		rv = CRYPTOKI_F_PTR( C_WrapKey(hSession, &wrap, hKek, hBlob, wrapped, &wrappedLen) );
+		CPPUNIT_ASSERT(rv == CKR_OK);
+
+		CK_OBJECT_HANDLE hKey = CK_INVALID_HANDLE;
+		rv = unwrapMontgomeryKey(hSession, &wrap, hKek, std::vector<CK_BYTE>(wrapped, wrapped + wrappedLen), CKK_EC_MONTGOMERY, NULL, CK_FALSE, CK_FALSE, CK_TRUE, CK_TRUE, hKey);
+		if (variant == 0)
+		{
+			CPPUNIT_ASSERT(rv == CKR_OK);
+			CPPUNIT_ASSERT(getAttr(hSession, hKey, CKA_VALUE) == v.alicePriv);
+			CPPUNIT_ASSERT(deriveSecret(hSession, hKey, v.bobPub) == v.shared);
+		}
+		else
+		{
+			CPPUNIT_ASSERT(rv != CKR_OK);
+		}
+	}
+#endif
+}
+
+// Without Ed448 there is no X448 either, and generating it says so
+void DeriveTests::testMontgomeryX448Unsupported()
+{
+#ifndef WITH_ED448
+	CK_SESSION_HANDLE hSession = openMontgomerySession();
+	CK_OBJECT_HANDLE hPuk = CK_INVALID_HANDLE, hPrk = CK_INVALID_HANDLE;
+	std::vector<CK_BYTE> x448 = { 0x06, 0x03, 0x2b, 0x65, 0x6f };
+	CK_RV rv = generateMontgomeryKeyPairWith(CKM_EC_MONTGOMERY_KEY_PAIR_GEN, CKK_EC_MONTGOMERY, x448, hSession, hPuk, hPrk);
+	CPPUNIT_ASSERT(rv == CKR_CURVE_NOT_SUPPORTED);
+	CPPUNIT_ASSERT(hPuk == CK_INVALID_HANDLE && hPrk == CK_INVALID_HANDLE);
+#endif
+}
+
 #endif
 
 void DeriveTests::symDerive(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hKey, CK_OBJECT_HANDLE &hDerive, CK_MECHANISM_TYPE mechType, CK_KEY_TYPE keyType)
