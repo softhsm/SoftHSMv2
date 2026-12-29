@@ -23,7 +23,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <string>
 #include <vector>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 #define CHECK_RV(call) \
 	do { \
@@ -52,7 +56,7 @@ static int findKey(CK_FUNCTION_LIST_PTR p11, CK_SESSION_HANDLE hSession, CK_OBJE
 {
 	CK_ATTRIBUTE tmpl[] = {
 		{ CKA_CLASS, &cls, sizeof(cls) },
-		{ CKA_LABEL, label, strlen(label) }
+		{ CKA_LABEL, label, (CK_ULONG) strlen(label) }
 	};
 	CK_ULONG count = 0;
 	hKey = CK_INVALID_HANDLE;
@@ -91,6 +95,20 @@ int main(int argc, char** argv)
 		return 2;
 	}
 
+#ifdef _WIN32
+	// The module's own dependencies (the OpenSSL DLLs) sit next to it, not next to this
+	// executable, and the default search of LoadLibrary does not look there
+	{
+		std::string dir(argv[1]);
+		size_t sep = dir.find_last_of("/\\");
+		if (sep != std::string::npos && !SetDllDirectoryA(dir.substr(0, sep).c_str()))
+		{
+			fprintf(stderr, "ERROR: cannot add %s to the DLL search path\n", dir.substr(0, sep).c_str());
+			return 1;
+		}
+	}
+#endif
+
 	char* errMsg = NULL;
 	void* moduleHandle = NULL;
 	CK_C_GetFunctionList getFunctionList = loadLibrary(argv[1], &moduleHandle, &errMsg);
@@ -114,7 +132,7 @@ int main(int argc, char** argv)
 
 	CK_SESSION_HANDLE hSession;
 	CHECK_RV(p11->C_OpenSession(slots[0], CKF_SERIAL_SESSION | CKF_RW_SESSION, NULL_PTR, NULL_PTR, &hSession));
-	CHECK_RV(p11->C_Login(hSession, CKU_USER, (CK_UTF8CHAR_PTR) argv[2], strlen(argv[2])));
+	CHECK_RV(p11->C_Login(hSession, CKU_USER, (CK_UTF8CHAR_PTR) argv[2], (CK_ULONG) strlen(argv[2])));
 
 	CK_OBJECT_HANDLE hPriv, hPub;
 	if (findKey(p11, hSession, CKO_PRIVATE_KEY, argv[3], hPriv)) return 1;
