@@ -354,3 +354,57 @@ void ByteStringTests::testSerialising()
 	CPPUNIT_ASSERT(d3 == b1);
 }
 
+void ByteStringTests::testChainDeserialiseChecked()
+{
+	ByteString b1("0102030405");
+	ByteString b2("A0B0C0");
+	ByteString out;
+
+	// Complete data is consumed field by field
+	ByteString s = b1.serialise() + b2.serialise();
+	CPPUNIT_ASSERT(ByteString::chainDeserialiseChecked(s, out));
+	CPPUNIT_ASSERT(out == b1);
+	CPPUNIT_ASSERT(s.size() == b2.size() + 8);
+	CPPUNIT_ASSERT(ByteString::chainDeserialiseChecked(s, out));
+	CPPUNIT_ASSERT(out == b2);
+	CPPUNIT_ASSERT(s.size() == 0);
+
+	// An empty field is valid
+	ByteString empty;
+	s = empty.serialise();
+	out = b1;
+	CPPUNIT_ASSERT(ByteString::chainDeserialiseChecked(s, out));
+	CPPUNIT_ASSERT(out.size() == 0);
+	CPPUNIT_ASSERT(s.size() == 0);
+
+	// Missing or short length prefix
+	s = ByteString();
+	out = b1;
+	CPPUNIT_ASSERT(!ByteString::chainDeserialiseChecked(s, out));
+	CPPUNIT_ASSERT(out == b1);
+	s = ByteString("01020304");
+	CPPUNIT_ASSERT(!ByteString::chainDeserialiseChecked(s, out));
+	CPPUNIT_ASSERT(s.size() == 4);
+	CPPUNIT_ASSERT(out == b1);
+
+	// Declared length exceeds the available data; inputs left untouched
+	s = ByteString((unsigned long) (b2.size() + 1)) + b2;
+	ByteString before = s;
+	CPPUNIT_ASSERT(!ByteString::chainDeserialiseChecked(s, out));
+	CPPUNIT_ASSERT(s == before);
+	CPPUNIT_ASSERT(out == b1);
+
+	// Huge declared length must not overflow
+	s = ByteString((unsigned long) -1) + b2;
+	before = s;
+	CPPUNIT_ASSERT(!ByteString::chainDeserialiseChecked(s, out));
+	CPPUNIT_ASSERT(s == before);
+
+	// The upper four prefix bytes count even where unsigned long has 32 bits: this
+	// declares 0x100000003 bytes, whose low 32 bits (3) match the payload
+	s = ByteString("0000000100000003") + ByteString("010203");
+	before = s;
+	CPPUNIT_ASSERT(!ByteString::chainDeserialiseChecked(s, out));
+	CPPUNIT_ASSERT(s == before);
+	CPPUNIT_ASSERT(out == b1);
+}

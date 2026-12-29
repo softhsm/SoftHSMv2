@@ -193,6 +193,71 @@ void MLDSATests::testDeserialisationLengths()
 	mldsa->recyclePrivateKey(priv);
 }
 
+void MLDSATests::testDeserialisationTruncatedAndTrailing()
+{
+	const size_t valueLengths[] = { MLDSAParameters::ML_DSA_44_PRIV_LENGTH, MLDSAParameters::ML_DSA_65_PRIV_LENGTH, MLDSAParameters::ML_DSA_87_PRIV_LENGTH };
+	const size_t seedLen = MLDSAParameters::ML_DSA_SEED_LENGTH;
+	ByteString seed = filledBytes(seedLen, 0x5a);
+
+	// Valid complete encodings are accepted
+	for (size_t valueLen : valueLengths)
+	{
+		ByteString value = filledBytes(valueLen, 0xa5);
+		ByteString serialised = seed.serialise() + value.serialise();
+		MLDSAPrivateKey* priv = (MLDSAPrivateKey*) mldsa->newPrivateKey();
+		CPPUNIT_ASSERT(priv->deserialise(serialised));
+		CPPUNIT_ASSERT(priv->getSeed() == seed);
+		CPPUNIT_ASSERT(priv->getValue() == value);
+		mldsa->recyclePrivateKey(priv);
+	}
+
+	// A value that declares more bytes than remain must be rejected, even if
+	// the bytes that did remain happen to be a valid length of another parameter set
+	for (size_t declared : valueLengths)
+	{
+		for (size_t available : valueLengths)
+		{
+			if (available >= declared) continue;
+			ByteString serialised = seed.serialise() + ByteString((unsigned long) declared) + filledBytes(available, 0xa5);
+			MLDSAPrivateKey* priv = (MLDSAPrivateKey*) mldsa->newPrivateKey();
+			CPPUNIT_ASSERT(!priv->deserialise(serialised));
+			CPPUNIT_ASSERT(priv->getSeed().size() == 0);
+			CPPUNIT_ASSERT(priv->getValue().size() == 0);
+			mldsa->recyclePrivateKey(priv);
+		}
+	}
+
+	// A seed that declares more bytes than remain must be rejected
+	{
+		ByteString serialised = ByteString((unsigned long) (seedLen + 1)) + seed;
+		MLDSAPrivateKey* priv = (MLDSAPrivateKey*) mldsa->newPrivateKey();
+		CPPUNIT_ASSERT(!priv->deserialise(serialised));
+		mldsa->recyclePrivateKey(priv);
+	}
+
+	// Missing value is rejected
+	{
+		ByteString serialised = seed.serialise();
+		MLDSAPrivateKey* priv = (MLDSAPrivateKey*) mldsa->newPrivateKey();
+		CPPUNIT_ASSERT(!priv->deserialise(serialised));
+		mldsa->recyclePrivateKey(priv);
+	}
+
+	// Trailing bytes are rejected and leave an existing key unchanged
+	MLDSAPrivateKey* priv = (MLDSAPrivateKey*) mldsa->newPrivateKey();
+	ByteString value = filledBytes(valueLengths[0], 0x22);
+	ByteString valid = seed.serialise() + value.serialise();
+	CPPUNIT_ASSERT(priv->deserialise(valid));
+	for (size_t extra : { (size_t) 1, (size_t) 8, (size_t) 40 })
+	{
+		ByteString trailing = seed.serialise() + filledBytes(valueLengths[1], 0x33).serialise() + filledBytes(extra, 0x44);
+		CPPUNIT_ASSERT(!priv->deserialise(trailing));
+		CPPUNIT_ASSERT(priv->getSeed() == seed);
+		CPPUNIT_ASSERT(priv->getValue() == value);
+	}
+	mldsa->recyclePrivateKey(priv);
+}
+
 void MLDSATests::testPKCS8()
 {
 	for (const unsigned long parameterSet : allParameterSets)
