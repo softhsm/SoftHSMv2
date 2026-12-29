@@ -35,11 +35,14 @@
 #include <string.h>
 #include <climits>
 #include <array>
+#include <vector>
 #include <algorithm>
 //#include <iomanip>
 #include "SymmetricAlgorithmTests.h"
 #ifdef WITH_OPENSSL
 #include <openssl/opensslv.h>
+#include <openssl/evp.h>
+#include <openssl/err.h>
 #endif
 
 // CKA_TOKEN
@@ -2846,6 +2849,115 @@ void SymmetricAlgorithmTests::testAesWrapUnwrap()
 	{
 		unwrapKnownKey(hSession, wrapped);
 	}
+}
+
+// Issue #993: single DES must only be advertised when OpenSSL can run it.
+#if OPENSSL_VERSION_NUMBER >= 0x30000000L && !defined(P11_SHARED_LIBRARY)
+// Restores the caller's OpenSSL default properties on every exit path.
+class DefaultPropertiesGuard
+{
+public:
+	DefaultPropertiesGuard()
+#if OPENSSL_VERSION_NUMBER >= 0x30500000L
+		: saved(EVP_get1_default_properties(NULL))
+#else
+		: saved(NULL)
+#endif
+	{}
+	~DefaultPropertiesGuard()
+	{
+		restore();
+		if (saved != NULL) OPENSSL_free(saved);
+	}
+	// Idempotent: only the first call touches the OpenSSL properties.
+	bool restore()
+	{
+		if (restored) return true;
+		restored = true;
+		return EVP_set_default_properties(NULL, saved != NULL ? saved : "") == 1;
+	}
+private:
+	char* saved;
+	bool restored = false;
+};
+#endif
+
+void SymmetricAlgorithmTests::testSingleDesAvailability()
+{
+#if OPENSSL_VERSION_NUMBER >= 0x30000000L && !defined(P11_SHARED_LIBRARY)
+	static const CK_MECHANISM_TYPE singleDes[] = {
+		CKM_DES_KEY_GEN, CKM_DES_ECB, CKM_DES_CBC, CKM_DES_CBC_PAD,
+		CKM_DES_ECB_ENCRYPT_DATA, CKM_DES_CBC_ENCRYPT_DATA
+	};
+	CK_RV rv;
+	CK_MECHANISM_INFO info;
+	CK_SLOT_ID slot = m_initializedTokenSlotID;
+
+	auto isListed = [&](CK_SLOT_ID sl, CK_MECHANISM_TYPE type) -> bool {
+		CK_ULONG count = 0;
+		CPPUNIT_ASSERT(CRYPTOKI_F_PTR( C_GetMechanismList(sl, NULL_PTR, &count) ) == CKR_OK);
+		std::vector<CK_MECHANISM_TYPE> mechs(count);
+		CPPUNIT_ASSERT(CRYPTOKI_F_PTR( C_GetMechanismList(sl, mechs.data(), &count) ) == CKR_OK);
+		return std::find(mechs.begin(), mechs.begin() + count, type) != mechs.begin() + count;
+	};
+
+	// Is single DES usable in this process configuration at all?
+	ERR_set_mark();
+	EVP_CIPHER* desEcb = EVP_CIPHER_fetch(NULL, "DES-ECB", NULL);
+	ERR_pop_to_mark();
+	const bool desAvailable = (desEcb != NULL);
+	EVP_CIPHER_free(desEcb);
+
+	// Hide the legacy provider (which supplies single DES) from implicit fetches.
+	DefaultPropertiesGuard guard;
+	CRYPTOKI_F_PTR( C_Finalize(NULL_PTR) );
+	CPPUNIT_ASSERT(EVP_set_default_properties(NULL, "provider!=legacy") == 1);
+	// Another loaded provider may still supply DES-ECB in the hidden state.
+	ERR_set_mark();
+	EVP_CIPHER* desEcbHidden = EVP_CIPHER_fetch(NULL, "DES-ECB", NULL);
+	ERR_pop_to_mark();
+	const bool desAvailableHidden = (desEcbHidden != NULL);
+	EVP_CIPHER_free(desEcbHidden);
+	rv = CRYPTOKI_F_PTR( C_Initialize(NULL_PTR) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	bool listed[sizeof(singleDes)/sizeof(singleDes[0])];
+	bool des3Listed = isListed(slot, CKM_DES3_ECB);
+	CK_RV infoRv = CRYPTOKI_F_PTR( C_GetMechanismInfo(slot, CKM_DES_ECB, &info) );
+	for (size_t i = 0; i < sizeof(listed)/sizeof(listed[0]); i++)
+		listed[i] = isListed(slot, singleDes[i]);
+
+	// Restore the caller's properties before asserting.
+	CRYPTOKI_F_PTR( C_Finalize(NULL_PTR) );
+	CPPUNIT_ASSERT(guard.restore());
+
+	for (size_t i = 0; i < sizeof(listed)/sizeof(listed[0]); i++)
+		CPPUNIT_ASSERT_MESSAGE("single DES listing does not match DES-ECB availability", listed[i] == desAvailableHidden);
+	CPPUNIT_ASSERT(infoRv == (desAvailableHidden ? CKR_OK : CKR_MECHANISM_INVALID));
+	CPPUNIT_ASSERT(des3Listed);
+
+	// Without the legacy provider the process cannot run single DES either way.
+	if (!desAvailable) return;
+
+	rv = CRYPTOKI_F_PTR( C_Initialize(NULL_PTR) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	for (size_t i = 0; i < sizeof(listed)/sizeof(listed[0]); i++)
+		CPPUNIT_ASSERT(isListed(slot, singleDes[i]));
+
+	CK_SESSION_HANDLE hSession;
+	rv = CRYPTOKI_F_PTR( C_OpenSession(slot, CKF_SERIAL_SESSION | CKF_RW_SESSION, NULL_PTR, NULL_PTR, &hSession) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	rv = CRYPTOKI_F_PTR( C_Login(hSession,CKU_USER,m_userPin1,m_userPin1Length) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	CK_OBJECT_HANDLE hKey = CK_INVALID_HANDLE;
+	rv = generateDesKey(hSession,IN_SESSION,IS_PUBLIC,hKey);
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	CK_MECHANISM mech = { CKM_DES_ECB, NULL_PTR, 0 };
+	rv = CRYPTOKI_F_PTR( C_EncryptInit(hSession, &mech, hKey) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	CRYPTOKI_F_PTR( C_Finalize(NULL_PTR) );
+#endif
 }
 
 void SymmetricAlgorithmTests::testDesEncryptDecrypt()

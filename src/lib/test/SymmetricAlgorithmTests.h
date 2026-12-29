@@ -51,6 +51,7 @@ class SymmetricAlgorithmTests : public TestsBase
 	CPPUNIT_TEST(testChaCha20Poly1305KnownAnswer);
 	CPPUNIT_TEST(testChaCha20KeyAndParamValidation);
 	CPPUNIT_TEST(testDesEncryptDecrypt);
+	CPPUNIT_TEST(testSingleDesAvailability);
 #ifdef HAVE_AES_KEY_WRAP
 	CPPUNIT_TEST(testAesWrapUnwrap);
 #endif
@@ -77,6 +78,7 @@ public:
 	void testChaCha20Poly1305KnownAnswer();
 	void testChaCha20KeyAndParamValidation();
 	void testDesEncryptDecrypt();
+	void testSingleDesAvailability();
 	void testAesWrapUnwrap();
 	void testAesUnwrapEmptyCbcPad();
 	void testDesWrapUnwrap();
