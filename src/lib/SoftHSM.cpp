@@ -503,6 +503,7 @@ SoftHSM::SoftHSM()
 	slotManager = NULL;
 	sessionManager = NULL;
 	handleManager = NULL;
+	sessionsLifecycleLock = NULL;
 	resetMutexFactoryCallbacks();
 #ifdef _WIN32
 	forkID = _getpid();
@@ -514,6 +515,8 @@ SoftHSM::SoftHSM()
 // Destructor
 SoftHSM::~SoftHSM()
 {
+	if (sessionsLifecycleLock != NULL) delete sessionsLifecycleLock;
+	sessionsLifecycleLock = NULL;
 	if (handleManager != NULL) delete handleManager;
 	handleManager = NULL;
 	if (sessionManager != NULL) delete sessionManager;
@@ -693,6 +696,7 @@ CK_RV SoftHSM::C_Initialize(CK_VOID_PTR pInitArgs)
 
 	// Load the handle manager
 	handleManager = new HandleManager();
+	sessionsLifecycleLock = new SessionsLifecycleLock();
 
 	// Set the state to initialised
 	isInitialised = true;
@@ -708,6 +712,8 @@ CK_RV SoftHSM::C_Finalize(CK_VOID_PTR pReserved)
 	// Must be set to NULL_PTR in this version of PKCS#11
 	if (pReserved != NULL_PTR) return CKR_ARGUMENTS_BAD;
 
+	if (sessionsLifecycleLock != NULL) delete sessionsLifecycleLock;
+	sessionsLifecycleLock = NULL;
 	if (handleManager != NULL) delete handleManager;
 	handleManager = NULL;
 	if (sessionManager != NULL) delete sessionManager;
@@ -1688,6 +1694,10 @@ CK_RV SoftHSM::C_OpenSession(CK_SLOT_ID slotID, CK_FLAGS flags, CK_VOID_PTR pApp
 
 	Slot* slot = slotManager->getSlot(slotID);
 
+	// A concurrent C_CloseAllSessions must see the new session in both the session
+	// manager and the handle manager, or in neither
+	SessionsLifecycleLock::Shared lifecycleLock(*sessionsLifecycleLock);
+
 	SessionRef session;
 	CK_RV rv = sessionManager->openSession(slot, flags, pApplication, notify, phSession, &session);
 	if (rv != CKR_OK)
@@ -1733,6 +1743,9 @@ CK_RV SoftHSM::C_CloseAllSessions(CK_SLOT_ID slotID)
 	// Get the token
 	Token* token = slot->getToken();
 	if (token == NULL) return CKR_TOKEN_NOT_PRESENT;
+
+	// A concurrent C_OpenSession must not register a session between the steps below
+	SessionsLifecycleLock::Exclusive lifecycleLock(*sessionsLifecycleLock);
 
 	// Tell the handle manager all sessions were closed for the given slotID.
 	// The handle manager should then remove all session and object handles for this slot.
@@ -1955,9 +1968,8 @@ CK_RV SoftHSM::C_CopyObject(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hObject
 	}
 	else
 	{
-		SessionObject* sessionObject = sessionObjectStore->createObject(slot->getSlotID(), hSession, isPrivate != CK_FALSE);
-		newobject = sessionObject;
-		newobjectRef = OSObjectRef::adopt(sessionObject);
+		newobjectRef = sessionObjectStore->createObject(slot->getSlotID(), hSession, isPrivate != CK_FALSE);
+		newobject = newobjectRef;
 	}
 	if (newobject == NULL) return CKR_GENERAL_ERROR;
 
@@ -2051,6 +2063,13 @@ CK_RV SoftHSM::C_CopyObject(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hObject
 	else
 	{
 		*phNewObject = handleManager->addSessionObject(slot->getSlotID(), hSession, isPrivate != CK_FALSE, newobject);
+
+		// The session was closed meanwhile
+		if (*phNewObject == CK_INVALID_HANDLE)
+		{
+			newobject->destroyObject();
+			return CKR_SESSION_HANDLE_INVALID;
+		}
 	}
 
 	return CKR_OK;
@@ -2381,6 +2400,11 @@ CK_RV SoftHSM::C_FindObjectsInit(CK_SESSION_HANDLE hSession, CK_ATTRIBUTE_PTR pT
 			if (hObject == CK_INVALID_HANDLE)
 			{
 				delete findOp;
+
+				// The session was closed meanwhile
+				if (!isOnToken && handleManager->getSession(hSession).get() == NULL)
+					return CKR_SESSION_HANDLE_INVALID;
+
 				return CKR_GENERAL_ERROR;
 			}
 			handles.insert(hObject);
@@ -15405,9 +15429,8 @@ CK_RV SoftHSM::CreateObject(CK_SESSION_HANDLE hSession, CK_ATTRIBUTE_PTR pTempla
 	}
 	else
 	{
-		SessionObject* sessionObject = sessionObjectStore->createObject(slot->getSlotID(), hSession, isPrivate != CK_FALSE);
-		object = sessionObject;
-		objectRef = OSObjectRef::adopt(sessionObject);
+		objectRef = sessionObjectStore->createObject(slot->getSlotID(), hSession, isPrivate != CK_FALSE);
+		object = objectRef;
 	}
 
 	if (object == NULL || !p11object->init(object))
@@ -15454,6 +15477,13 @@ CK_RV SoftHSM::CreateObject(CK_SESSION_HANDLE hSession, CK_ATTRIBUTE_PTR pTempla
 		*phObject = handleManager->addTokenObject(slot->getSlotID(), isPrivate != CK_FALSE, object);
 	} else {
 		*phObject = handleManager->addSessionObject(slot->getSlotID(), hSession, isPrivate != CK_FALSE, object);
+
+		// The session was closed meanwhile
+		if (*phObject == CK_INVALID_HANDLE)
+		{
+			object->destroyObject();
+			return CKR_SESSION_HANDLE_INVALID;
+		}
 	}
 
 	return CKR_OK;

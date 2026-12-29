@@ -90,6 +90,13 @@ public:
 	// that overlaps two calls on one session, e.g. when it abandons a call that timed
 	// out and starts the next one, would otherwise corrupt it. Hold it with a MutexLocker
 	// for the whole C_ function, after the SessionRef.
+	//
+	// The PKCS #11 specification leaves the use of one session by several threads at the
+	// same time undefined (3.2, section 5.1.2, the note for CKR_SESSION_CLOSED). This is
+	// hardening, so that such an application gets errors instead of a crash.
+	//
+	// The mutex is NOT recursive: a function that holds it must not call another one
+	// that takes it, or it deadlocks.
 	Mutex* getOpMutex() { return opMutex; }
 
 	// Find

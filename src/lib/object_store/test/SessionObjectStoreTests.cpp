@@ -75,22 +75,17 @@ void SessionObjectStoreTests::testCreateDeleteObjects()
 	SessionObjectStore* testStore = new SessionObjectStore();
 
 	// Create 3 objects in the store
-	SessionObject* obj1 = testStore->createObject(1, 1);
+	OSObject* obj1 = testStore->createObject(1, 1).get();
 	CPPUNIT_ASSERT(obj1 != NULL);
-	SessionObject* obj2 = testStore->createObject(1, 1);
+	OSObject* obj2 = testStore->createObject(1, 1).get();
 	CPPUNIT_ASSERT(obj2 != NULL);
-	SessionObject* obj3 = testStore->createObject(1, 1);
+	OSObject* obj3 = testStore->createObject(1, 1).get();
 	CPPUNIT_ASSERT(obj3 != NULL);
 
 	// Now set the IDs of the 3 objects
 	obj1->setAttribute(CKA_ID, idAtt[0]);
 	obj2->setAttribute(CKA_ID, idAtt[1]);
 	obj3->setAttribute(CKA_ID, idAtt[2]);
-
-	// Drop the creator references; the store keeps the objects alive
-	obj1->release();
-	obj2->release();
-	obj3->release();
 
 	// Check that the store contains 3 objects
 	CPPUNIT_ASSERT(testStore->getObjectCount() == 3);
@@ -187,22 +182,17 @@ void SessionObjectStoreTests::testMultiSession()
 	OSAttribute idAtt[5] = { id[0], id[1], id[2], id[3], id[4] };
 
 	// Create 3 objects in the store for three different sessions
-	SessionObject* obj1 = store->createObject(1, 1);
+	OSObject* obj1 = store->createObject(1, 1).get();
 	CPPUNIT_ASSERT(obj1 != NULL);
-	SessionObject* obj2 = store->createObject(1, 2);
+	OSObject* obj2 = store->createObject(1, 2).get();
 	CPPUNIT_ASSERT(obj2 != NULL);
-	SessionObject* obj3 = store->createObject(1, 3);
+	OSObject* obj3 = store->createObject(1, 3).get();
 	CPPUNIT_ASSERT(obj3 != NULL);
 
 	// Now set the IDs of the 3 objects
 	obj1->setAttribute(CKA_ID, idAtt[0]);
 	obj2->setAttribute(CKA_ID, idAtt[1]);
 	obj3->setAttribute(CKA_ID, idAtt[2]);
-
-	// Drop the creator references; the store keeps the objects alive
-	obj1->release();
-	obj2->release();
-	obj3->release();
 
 	// Check that the store contains 3 objects
 	CPPUNIT_ASSERT(store->getObjectCount() == 3);
@@ -250,15 +240,12 @@ void SessionObjectStoreTests::testMultiSession()
 	releaseAll(objects);
 
 	// Create two more in session 7, with distinct IDs so we can identify them by attribute
-	SessionObject* obj4 = store->createObject(1, 7);
+	OSObject* obj4 = store->createObject(1, 7).get();
 	CPPUNIT_ASSERT(obj4 != NULL);
 	obj4->setAttribute(CKA_ID, idAtt[3]);
-	SessionObject* obj5 = store->createObject(1, 7);
+	OSObject* obj5 = store->createObject(1, 7).get();
 	CPPUNIT_ASSERT(obj5 != NULL);
 	obj5->setAttribute(CKA_ID, idAtt[4]);
-
-	obj4->release();
-	obj5->release();
 
 	CPPUNIT_ASSERT(store->getObjectCount() == 4);
 
@@ -319,18 +306,14 @@ void SessionObjectStoreTests::testWipeStore()
 	CPPUNIT_ASSERT(store->getObjectCount() == 0);
 
 	// Create 3 objects in the store for three different sessions
-	SessionObject* obj1 = store->createObject(1, 1);
+	OSObject* obj1 = store->createObject(1, 1).get();
 	CPPUNIT_ASSERT(obj1 != NULL);
-	SessionObject* obj2 = store->createObject(1, 2);
+	OSObject* obj2 = store->createObject(1, 2).get();
 	CPPUNIT_ASSERT(obj2 != NULL);
-	SessionObject* obj3 = store->createObject(1, 3);
+	OSObject* obj3 = store->createObject(1, 3).get();
 	CPPUNIT_ASSERT(obj3 != NULL);
 
 	// Wipe the store
-	obj1->release();
-	obj2->release();
-	obj3->release();
-
 	store->clearStore();
 
 	// Check that the store is empty
@@ -347,11 +330,10 @@ void SessionObjectStoreTests::testReferencedObject()
 	OSAttribute idAtt(id);
 
 	// Session closed
-	SessionObject* obj = store->createObject(1, 1);
-	CPPUNIT_ASSERT(obj != NULL);
-	CPPUNIT_ASSERT(obj->setAttribute(CKA_ID, idAtt));
 	{
-		OSObjectRef ref = OSObjectRef::adopt(obj);
+		OSObjectRef ref = store->createObject(1, 1);
+		CPPUNIT_ASSERT(ref != NULL);
+		CPPUNIT_ASSERT(ref->setAttribute(CKA_ID, idAtt));
 
 		store->sessionClosed(1);
 		CPPUNIT_ASSERT(store->getObjectCount() == 0);
@@ -363,11 +345,10 @@ void SessionObjectStoreTests::testReferencedObject()
 	}
 
 	// All sessions closed
-	obj = store->createObject(1, 2);
-	CPPUNIT_ASSERT(obj != NULL);
-	CPPUNIT_ASSERT(obj->setAttribute(CKA_ID, idAtt));
 	{
-		OSObjectRef ref = OSObjectRef::adopt(obj);
+		OSObjectRef ref = store->createObject(1, 2);
+		CPPUNIT_ASSERT(ref != NULL);
+		CPPUNIT_ASSERT(ref->setAttribute(CKA_ID, idAtt));
 
 		store->allSessionsClosed(1);
 		CPPUNIT_ASSERT(store->getObjectCount() == 0);
@@ -377,11 +358,10 @@ void SessionObjectStoreTests::testReferencedObject()
 	}
 
 	// Token logged out
-	obj = store->createObject(1, 3, true);
-	CPPUNIT_ASSERT(obj != NULL);
-	CPPUNIT_ASSERT(obj->setAttribute(CKA_ID, idAtt));
 	{
-		OSObjectRef ref = OSObjectRef::adopt(obj);
+		OSObjectRef ref = store->createObject(1, 3, true);
+		CPPUNIT_ASSERT(ref != NULL);
+		CPPUNIT_ASSERT(ref->setAttribute(CKA_ID, idAtt));
 
 		store->tokenLoggedOut(1);
 		CPPUNIT_ASSERT(store->getObjectCount() == 0);
@@ -391,13 +371,12 @@ void SessionObjectStoreTests::testReferencedObject()
 	}
 
 	// Object destroyed
-	obj = store->createObject(1, 4);
-	CPPUNIT_ASSERT(obj != NULL);
-	CPPUNIT_ASSERT(obj->setAttribute(CKA_ID, idAtt));
 	{
-		OSObjectRef ref = OSObjectRef::adopt(obj);
+		OSObjectRef ref = store->createObject(1, 4);
+		CPPUNIT_ASSERT(ref != NULL);
+		CPPUNIT_ASSERT(ref->setAttribute(CKA_ID, idAtt));
 
-		CPPUNIT_ASSERT(obj->destroyObject());
+		CPPUNIT_ASSERT(ref->destroyObject());
 		CPPUNIT_ASSERT(store->getObjectCount() == 0);
 
 		CPPUNIT_ASSERT(!ref->isValid());
@@ -413,7 +392,7 @@ void SessionObjectStoreTests::testReferencedObject()
 void SessionObjectStoreTests::testTokenLogoutWhileCreatorHoldsObject()
 {
 	SessionObjectStore* store = new SessionObjectStore();
-	SessionObject* obj = store->createObject(1, 1, true);
+	OSObjectRef obj = store->createObject(1, 1, true);
 	CPPUNIT_ASSERT(obj != NULL);
 
 	store->tokenLoggedOut(1);
@@ -422,14 +401,13 @@ void SessionObjectStoreTests::testTokenLogoutWhileCreatorHoldsObject()
 	CPPUNIT_ASSERT(!obj->isValid());
 	CPPUNIT_ASSERT(!obj->setAttribute(CKA_CLASS, OSAttribute((unsigned long) CKO_DATA)));
 
-	obj->release();
 	delete store;
 }
 
 void SessionObjectStoreTests::testSessionCloseWhileCreatorHoldsObject()
 {
 	SessionObjectStore* store = new SessionObjectStore();
-	SessionObject* obj = store->createObject(1, 1, false);
+	OSObjectRef obj = store->createObject(1, 1, false);
 	CPPUNIT_ASSERT(obj != NULL);
 
 	store->sessionClosed(1);
@@ -437,14 +415,13 @@ void SessionObjectStoreTests::testSessionCloseWhileCreatorHoldsObject()
 	CPPUNIT_ASSERT(!obj->isValid());
 	CPPUNIT_ASSERT(!obj->setAttribute(CKA_CLASS, OSAttribute((unsigned long) CKO_DATA)));
 
-	obj->release();
 	delete store;
 }
 
 void SessionObjectStoreTests::testClearStoreWhileCreatorHoldsObject()
 {
 	SessionObjectStore* store = new SessionObjectStore();
-	SessionObject* obj = store->createObject(1, 1, false);
+	OSObjectRef obj = store->createObject(1, 1, false);
 	CPPUNIT_ASSERT(obj != NULL);
 
 	store->clearStore();
@@ -453,6 +430,5 @@ void SessionObjectStoreTests::testClearStoreWhileCreatorHoldsObject()
 	CPPUNIT_ASSERT(obj->setAttribute(CKA_CLASS, OSAttribute((unsigned long) CKO_DATA)));
 	CPPUNIT_ASSERT_EQUAL((unsigned long) CKO_DATA, obj->getUnsignedLongValue(CKA_CLASS, CKO_VENDOR_DEFINED));
 
-	obj->release();
 	delete store;
 }

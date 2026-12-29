@@ -34,6 +34,7 @@
 #include <string.h>
 #include <atomic>
 #include <thread>
+#include <vector>
 #include "SessionConcurrencyTests.h"
 
 CPPUNIT_TEST_SUITE_REGISTRATION(SessionConcurrencyTests);
@@ -118,4 +119,89 @@ void SessionConcurrencyTests::testOverlappingDigestCalls()
 
 	rv = CRYPTOKI_F_PTR( C_CloseSession(hSession) );
 	CPPUNIT_ASSERT(rv == CKR_OK);
+}
+
+// C_CloseAllSessions racing C_OpenSession: no session is shared here, so this is
+// legal use of the API. A session that C_OpenSession returns must either be closed
+// by the C_CloseAllSessions or be open in the handle manager and the session manager
+// alike. If C_CloseAllSessions runs between the two registrations of a new session, the
+// handle stays valid (C_GetSessionInfo works) while the session manager has lost the
+// session (C_CloseSession fails with CKR_SESSION_HANDLE_INVALID).
+//
+// The race window is small, so the test runs many short rounds. In each round the
+// threads start together and the state is checked when all of them are done.
+void SessionConcurrencyTests::testOpenSessionRacingCloseAllSessions()
+{
+	CK_RV rv;
+	CK_C_INITIALIZE_ARGS initArgs;
+
+	memset(&initArgs, 0, sizeof(initArgs));
+	initArgs.flags = CKF_OS_LOCKING_OK;
+
+	// Just make sure that we finalize any previous tests
+	CRYPTOKI_F_PTR( C_Finalize(NULL_PTR) );
+
+	rv = CRYPTOKI_F_PTR( C_Initialize(&initArgs) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+
+	const CK_SLOT_ID slotID = m_initializedTokenSlotID;
+	const int nrRounds = 2000;
+	const int nrOpeners = 2;
+
+	unsigned long unexpected = 0;
+	unsigned long inconsistent = 0;
+
+	for (int round = 0; round < nrRounds; round++)
+	{
+		std::atomic<bool> go(false);
+		std::atomic<unsigned long> failed(0);
+		CK_SESSION_HANDLE opened[nrOpeners];
+		CK_RV openRv[nrOpeners];
+
+		// CppUnit assertions are not thread safe, so the threads only record
+		auto opener = [&](int n)
+		{
+			while (!go) std::this_thread::yield();
+			openRv[n] = CRYPTOKI_F_PTR( C_OpenSession(slotID, CKF_SERIAL_SESSION | CKF_RW_SESSION, NULL_PTR, NULL_PTR, &opened[n]) );
+		};
+		auto closer = [&]()
+		{
+			while (!go) std::this_thread::yield();
+			if (CRYPTOKI_F_PTR( C_CloseAllSessions(slotID) ) != CKR_OK) failed++;
+		};
+
+		std::vector<std::thread> threads;
+		for (int n = 0; n < nrOpeners; n++)
+			threads.push_back(std::thread(opener, n));
+		threads.push_back(std::thread(closer));
+		go = true;
+		for (size_t n = 0; n < threads.size(); n++)
+			threads[n].join();
+
+		unexpected += failed;
+
+		for (int n = 0; n < nrOpeners; n++)
+		{
+			if (openRv[n] != CKR_OK)
+			{
+				unexpected++;
+				continue;
+			}
+
+			// A session that is still open must be one that can be closed
+			CK_SESSION_INFO info;
+			if (CRYPTOKI_F_PTR( C_GetSessionInfo(opened[n], &info) ) != CKR_OK)
+				continue;
+
+			if (CRYPTOKI_F_PTR( C_CloseSession(opened[n]) ) != CKR_OK)
+				inconsistent++;
+		}
+
+		// Start the next round without any open session
+		if (CRYPTOKI_F_PTR( C_CloseAllSessions(slotID) ) != CKR_OK)
+			unexpected++;
+	}
+
+	CPPUNIT_ASSERT(unexpected == 0);
+	CPPUNIT_ASSERT(inconsistent == 0);
 }

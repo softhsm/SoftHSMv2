@@ -40,6 +40,7 @@
 #include "SessionManager.h"
 #include "SlotManager.h"
 #include "HandleManager.h"
+#include "SessionsLifecycleLock.h"
 #include "RSAPublicKey.h"
 #include "RSAPrivateKey.h"
 #include "RSAMechanismParam.h"
@@ -236,6 +237,13 @@ private:
 	SlotManager* slotManager;
 	SessionManager* sessionManager;
 	HandleManager* handleManager;
+
+	// Keeps a new session from being registered while all sessions of a slot are being
+	// closed. The session manager and the handle manager are separate, so
+	// C_OpenSession and C_CloseAllSessions each update both of them in steps. Without
+	// this a session could end up in only one of them. C_OpenSession takes it shared,
+	// C_CloseAllSessions exclusive.
+	SessionsLifecycleLock* sessionsLifecycleLock;
 
 	// A list with the supported mechanisms
 	std::map<std::string, CK_MECHANISM_TYPE> mechanisms_table;

@@ -120,6 +120,12 @@ CK_OBJECT_HANDLE HandleManager::addSessionObject(CK_SLOT_ID slotID, CK_SESSION_H
 			return oit->second;
 	}
 
+	// The session must still be open. sessionClosed() removes the objects of a session, so an
+	// object that is added afterwards would stay until all sessions of the slot are closed.
+	auto sit = handles.find(hSession);
+	if (sit == handles.end() || CKH_SESSION != sit->second.kind)
+		return CK_INVALID_HANDLE;
+
 	Handle h( CKH_OBJECT, slotID, hSession );
 	h.isPrivate = isPrivate;
 	h.object = object;

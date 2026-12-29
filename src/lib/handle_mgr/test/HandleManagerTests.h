@@ -43,12 +43,14 @@ class HandleManagerTests : public CppUnit::TestFixture
 	CPPUNIT_TEST(testHandleManager);
 	CPPUNIT_TEST(testObjectReference);
 	CPPUNIT_TEST(testGetSessionKeepsSessionAlive);
+	CPPUNIT_TEST(testAddSessionObjectForClosedSession);
 	CPPUNIT_TEST_SUITE_END();
 
 public:
 	void testHandleManager();
 	void testObjectReference();
 	void testGetSessionKeepsSessionAlive();
+	void testAddSessionObjectForClosedSession();
 
 	void setUp();
 	void tearDown();

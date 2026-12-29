@@ -40,10 +40,12 @@ class SessionConcurrencyTests : public TestsNoPINInitBase
 {
 	CPPUNIT_TEST_SUITE(SessionConcurrencyTests);
 	CPPUNIT_TEST(testOverlappingDigestCalls);
+	CPPUNIT_TEST(testOpenSessionRacingCloseAllSessions);
 	CPPUNIT_TEST_SUITE_END();
 
 public:
 	void testOverlappingDigestCalls();
+	void testOpenSessionRacingCloseAllSessions();
 };
 
 #endif // !_SOFTHSM_V2_SESSIONCONCURRENCYTESTS_H

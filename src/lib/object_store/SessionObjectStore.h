@@ -53,7 +53,7 @@ public:
 	SessionObjectStore();
 
 	// Return the total number of objects in the store
-        int getObjectCount();
+    int getObjectCount();
 
 	// Insert the session objects into the given OSObject set
 	void getObjects(std::set<OSObject*> &inObjects);
@@ -61,8 +61,10 @@ public:
 	// Insert the session objects for the given slotID into the given OSObject set
 	void getObjects(CK_SLOT_ID slotID, std::set<OSObject*> &inObjects);
 
-	// Create a new object; the caller owns a reference to it and MUST release() it
-	SessionObject* createObject(CK_SLOT_ID slotID, CK_SESSION_HANDLE hSession, bool isPrivate = false);
+	// Create a new object. The returned reference is taken while the store lock is held,
+	// so the object cannot be freed by a concurrent invalidation while the caller fills it
+	// in. It is empty when the object could not be created.
+	OSObjectRef createObject(CK_SLOT_ID slotID, CK_SESSION_HANDLE hSession, bool isPrivate = false);
 
 	// Delete an object
 	bool deleteObject(SessionObject* object);
