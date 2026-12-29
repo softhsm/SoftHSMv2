@@ -31,6 +31,7 @@
  *****************************************************************************/
 
 #include <algorithm>
+#include <stdint.h>
 #include <string>
 #include <stdio.h>
 #include "config.h"
@@ -390,9 +391,14 @@ ByteString ByteString::serialise() const
 	// Need the 8 byte length prefix, and all the bytes it declares
 	if (serialised.size() < 8) return false;
 
-	unsigned long len = serialised.long_val();
+	// Decode all eight prefix bytes: unsigned long is only 32 bits on Windows
+	uint64_t len = 0;
+	for (size_t i = 0; i < 8; i++)
+	{
+		len = (len << 8) | serialised.const_byte_str()[i];
+	}
 
-	if (len > serialised.size() - 8) return false;
+	if (len > (uint64_t) (serialised.size() - 8)) return false;
 
 	serialised.split(8);
 	out = serialised.split((size_t) len);

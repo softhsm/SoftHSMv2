@@ -399,4 +399,12 @@ void ByteStringTests::testChainDeserialiseChecked()
 	before = s;
 	CPPUNIT_ASSERT(!ByteString::chainDeserialiseChecked(s, out));
 	CPPUNIT_ASSERT(s == before);
+
+	// The upper four prefix bytes count even where unsigned long has 32 bits: this
+	// declares 0x100000003 bytes, whose low 32 bits (3) match the payload
+	s = ByteString("0000000100000003") + ByteString("010203");
+	before = s;
+	CPPUNIT_ASSERT(!ByteString::chainDeserialiseChecked(s, out));
+	CPPUNIT_ASSERT(s == before);
+	CPPUNIT_ASSERT(out == b1);
 }
