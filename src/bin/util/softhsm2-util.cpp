@@ -204,6 +204,7 @@ static const struct option long_options[] = {
 	{ NULL,              0, NULL, 0 }
 };
 
+static void* moduleHandle;
 CK_FUNCTION_LIST_PTR p11;
 
 // The main function

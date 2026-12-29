@@ -68,9 +68,6 @@ char* hexStrToBin(char* objectID, int idLength, size_t* newLen);
 int hexdigit_to_int(char ch);
 
 /// Library
-#if !defined(UTIL_BOTAN) && !defined(UTIL_OSSL)
-static void* moduleHandle;
-#endif
 extern CK_FUNCTION_LIST_PTR p11;
 
 /// PKCS#11 support

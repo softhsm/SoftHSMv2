@@ -11,6 +11,7 @@ set(INCLUDE_DIRS ${PROJECT_SOURCE_DIR}/../common
                  )
 
 set(SOURCES softhsm2-util.cpp
+            softhsm2-util-aes.cpp
             ${PROJECT_SOURCE_DIR}/../common/findslot.cpp
             ${PROJECT_SOURCE_DIR}/../common/getpw.cpp
             ${PROJECT_SOURCE_DIR}/../common/library.cpp
