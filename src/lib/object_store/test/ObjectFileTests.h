@@ -50,6 +50,7 @@ class ObjectFileTests : public CppUnit::TestFixture
 	CPPUNIT_TEST(testTransactions);
 	CPPUNIT_TEST(testDestroyObjectFails);
 	CPPUNIT_TEST(testConcurrentRefresh);
+	CPPUNIT_TEST(testConcurrentAbort);
 	CPPUNIT_TEST_SUITE_END();
 
 public:
@@ -65,6 +66,7 @@ public:
 	void testTransactions();
 	void testDestroyObjectFails();
 	void testConcurrentRefresh();
+	void testConcurrentAbort();
 
 	void setUp();
 	void tearDown();

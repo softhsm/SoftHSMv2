@@ -116,6 +116,9 @@ private:
 	// Refresh the object if necessary
 	void refresh(bool isFirstTime = false);
 
+	// Read the object back from disk; the caller must hold the object mutex
+	void reload();
+
 	// Write the object to background storage; the caller must hold the object mutex
 	void store(bool isCommit = false);
 

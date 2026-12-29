@@ -970,3 +970,47 @@ void ObjectFileTests::testConcurrentRefresh()
 	CPPUNIT_ASSERT_EQUAL(0UL, failedCommits);
 	CPPUNIT_ASSERT_EQUAL(rounds, testObject.getUnsignedLongValue(CKA_VALUE_BITS, 0));
 }
+
+void ObjectFileTests::testConcurrentAbort()
+{
+#ifndef _WIN32
+	ObjectFile testObject(NULL, "testdir/test.object", DEFAULT_UMASK, "testdir/test.lock", true);
+#else
+	ObjectFile testObject(NULL, "testdir\\test.object", DEFAULT_UMASK, "testdir\\test.lock", true);
+#endif
+
+	const unsigned long committed = 1;
+	const unsigned long aborted = 2;
+
+	CPPUNIT_ASSERT(testObject.isValid());
+	CPPUNIT_ASSERT(testObject.setAttribute(CKA_VALUE_BITS, OSAttribute(committed)));
+
+	const unsigned long rounds = 5000;
+	std::atomic<unsigned long> staleStarts(0);
+	std::atomic<unsigned long> failedAborts(0);
+
+	// Every transaction is aborted, so each one must start from the committed value
+	auto abort = [&]()
+	{
+		for (unsigned long i = 0; i < rounds; i++)
+		{
+			while (!testObject.startTransaction(OSObject::ReadWrite)) std::this_thread::yield();
+
+			if (testObject.getUnsignedLongValue(CKA_VALUE_BITS, 0) != committed) staleStarts++;
+
+			testObject.setAttribute(CKA_VALUE_BITS, OSAttribute(aborted));
+
+			if (!testObject.abortTransaction()) failedAborts++;
+		}
+	};
+
+	std::thread thread1(abort);
+	std::thread thread2(abort);
+
+	thread1.join();
+	thread2.join();
+
+	CPPUNIT_ASSERT_EQUAL(0UL, staleStarts.load());
+	CPPUNIT_ASSERT_EQUAL(0UL, failedAborts.load());
+	CPPUNIT_ASSERT_EQUAL(committed, testObject.getUnsignedLongValue(CKA_VALUE_BITS, 0));
+}

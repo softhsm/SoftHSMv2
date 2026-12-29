@@ -330,6 +330,12 @@ void ObjectFile::refresh(bool isFirstTime /* = false */)
 		return;
 	}
 
+	reload();
+}
+
+// Read the object back from disk
+void ObjectFile::reload()
+{
 	File objectFile(path, umask);
 
 	if (!objectFile.isValid())
@@ -851,30 +857,29 @@ bool ObjectFile::commitTransaction()
 // Abort an attribute transaction; loads back the previous version of the object from disk
 bool ObjectFile::abortTransaction()
 {
+	MutexLocker lock(objectMutex);
+
+	if (!inTransaction)
 	{
-		MutexLocker lock(objectMutex);
-
-		if (!inTransaction)
-		{
-			return false;
-		}
-
-		if (transactionLockFile == NULL)
-		{
-			ERROR_MSG("Transaction lock file instance invalid!");
-
-			return false;
-		}
-
-		transactionLockFile->unlock();
-
-		delete transactionLockFile;
-		transactionLockFile = NULL;
-		inTransaction = false;
+		return false;
 	}
 
-	// Force reload from disk
-	refresh(true);
+	if (transactionLockFile == NULL)
+	{
+		ERROR_MSG("Transaction lock file instance invalid!");
+
+		return false;
+	}
+
+	transactionLockFile->unlock();
+
+	delete transactionLockFile;
+	transactionLockFile = NULL;
+	inTransaction = false;
+
+	// Reload before the mutex is released, so that the next transaction
+	// never starts from the aborted attributes
+	reload();
 
 	return true;
 }
