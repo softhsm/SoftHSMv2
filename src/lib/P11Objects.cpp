@@ -932,6 +932,57 @@ bool P11EDPublicKeyObj::init(OSObject *inobject)
 }
 
 // Constructor
+P11MontgomeryPublicKeyObj::P11MontgomeryPublicKeyObj()
+{
+	initialized = false;
+}
+
+// Add attributes
+bool P11MontgomeryPublicKeyObj::init(OSObject *inobject)
+{
+	if (initialized) return true;
+	if (inobject == NULL) return false;
+
+	if (!inobject->attributeExists(CKA_KEY_TYPE) || inobject->getUnsignedLongValue(CKA_KEY_TYPE, CKK_VENDOR_DEFINED) != CKK_EC_MONTGOMERY) {
+		OSAttribute setKeyType((unsigned long)CKK_EC_MONTGOMERY);
+		inobject->setAttribute(CKA_KEY_TYPE, setKeyType);
+	}
+
+	// Key agreement keys do not verify
+	if (!inobject->attributeExists(CKA_VERIFY)) {
+		OSAttribute setVerify(false);
+		inobject->setAttribute(CKA_VERIFY, setVerify);
+	}
+
+	// Create parent
+	if (!P11PublicKeyObj::init(inobject)) return false;
+
+	// Create attributes
+	P11Attribute* attrEcParams = new P11AttrEcParams(osobject,P11Attribute::ck3);
+	P11Attribute* attrEcPoint = new P11AttrEcPoint(osobject);
+
+	// Initialize the attributes
+	if
+	(
+		!attrEcParams->init() ||
+		!attrEcPoint->init()
+	)
+	{
+		ERROR_MSG("Could not initialize the attribute");
+		delete attrEcParams;
+		delete attrEcPoint;
+		return false;
+	}
+
+	// Add them to the map
+	attributes[attrEcParams->getType()] = attrEcParams;
+	attributes[attrEcPoint->getType()] = attrEcPoint;
+
+	initialized = true;
+	return true;
+}
+
+// Constructor
 P11MLDSAPublicKeyObj::P11MLDSAPublicKeyObj()
 {
 	initialized = false;
@@ -1400,6 +1451,57 @@ bool P11EDPrivateKeyObj::init(OSObject *inobject)
 	if (!inobject->attributeExists(CKA_KEY_TYPE) || inobject->getUnsignedLongValue(CKA_KEY_TYPE, CKK_VENDOR_DEFINED) != CKK_EC_EDWARDS) {
 		OSAttribute setKeyType((unsigned long)CKK_EC_EDWARDS);
 		inobject->setAttribute(CKA_KEY_TYPE, setKeyType);
+	}
+
+	// Create parent
+	if (!P11PrivateKeyObj::init(inobject)) return false;
+
+	// Create attributes
+	P11Attribute* attrEcParams = new P11AttrEcParams(osobject,P11Attribute::ck4|P11Attribute::ck6);
+	P11Attribute* attrValue = new P11AttrValue(osobject,P11Attribute::ck1|P11Attribute::ck4|P11Attribute::ck6|P11Attribute::ck7);
+
+	// Initialize the attributes
+	if
+	(
+		!attrEcParams->init() ||
+		!attrValue->init()
+	)
+	{
+		ERROR_MSG("Could not initialize the attribute");
+		delete attrEcParams;
+		delete attrValue;
+		return false;
+	}
+
+	// Add them to the map
+	attributes[attrEcParams->getType()] = attrEcParams;
+	attributes[attrValue->getType()] = attrValue;
+
+	initialized = true;
+	return true;
+}
+
+// Constructor
+P11MontgomeryPrivateKeyObj::P11MontgomeryPrivateKeyObj()
+{
+	initialized = false;
+}
+
+// Add attributes
+bool P11MontgomeryPrivateKeyObj::init(OSObject *inobject)
+{
+	if (initialized) return true;
+	if (inobject == NULL) return false;
+
+	if (!inobject->attributeExists(CKA_KEY_TYPE) || inobject->getUnsignedLongValue(CKA_KEY_TYPE, CKK_VENDOR_DEFINED) != CKK_EC_MONTGOMERY) {
+		OSAttribute setKeyType((unsigned long)CKK_EC_MONTGOMERY);
+		inobject->setAttribute(CKA_KEY_TYPE, setKeyType);
+	}
+
+	// Key agreement keys do not sign
+	if (!inobject->attributeExists(CKA_SIGN)) {
+		OSAttribute setSign(false);
+		inobject->setAttribute(CKA_SIGN, setSign);
 	}
 
 	// Create parent

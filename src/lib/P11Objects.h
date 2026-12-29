@@ -198,6 +198,19 @@ protected:
 	bool initialized;
 };
 
+class P11MontgomeryPublicKeyObj : public P11PublicKeyObj
+{
+public:
+	// Constructor
+	P11MontgomeryPublicKeyObj();
+
+	// Add attributes
+	virtual bool init(OSObject *inobject);
+
+protected:
+	bool initialized;
+};
+
 class P11MLDSAPublicKeyObj : public P11PublicKeyObj
 {
 public:
@@ -305,6 +318,19 @@ class P11EDPrivateKeyObj : public P11PrivateKeyObj
 public:
 	// Constructor
 	P11EDPrivateKeyObj();
+
+	// Add attributes
+	virtual bool init(OSObject *inobject);
+
+protected:
+	bool initialized;
+};
+
+class P11MontgomeryPrivateKeyObj : public P11PrivateKeyObj
+{
+public:
+	// Constructor
+	P11MontgomeryPrivateKeyObj();
 
 	// Add attributes
 	virtual bool init(OSObject *inobject);

@@ -60,7 +60,8 @@ struct AsymAlgo
 		EDDSA,
 		MLDSA,
 		SLHDSA,
-		MLKEM
+		MLKEM,
+		Montgomery
 	};
 };
 
