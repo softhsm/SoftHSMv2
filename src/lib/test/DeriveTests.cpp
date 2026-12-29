@@ -1415,6 +1415,7 @@ void DeriveTests::testMontgomeryWrapUnwrap(const char* alg)
 	if (strcmp(alg, "X448") == 0)
 		return;
 #endif
+#ifdef HAVE_AES_KEY_WRAP_PAD
 	CK_SESSION_HANDLE hSession = openMontgomerySession();
 	std::vector<CK_BYTE> oid = montgomeryOid(alg);
 	CK_BBOOL bTrue = CK_TRUE;
@@ -1481,6 +1482,7 @@ void DeriveTests::testMontgomeryWrapUnwrap(const char* alg)
 	std::vector<CK_BYTE> peerPoint = getAttr(hSession, hPuk3, CKA_EC_POINT);
 	CPPUNIT_ASSERT(deriveSecret(hSession, hPrk2, peerPoint) == deriveSecret(hSession, hPrk, peerPoint));
 	CPPUNIT_ASSERT(deriveSecret(hSession, hPrk3, getAttr(hSession, hPuk, CKA_EC_POINT)) == deriveSecret(hSession, hPrk2, peerPoint));
+#endif
 }
 
 // Published values for X25519 (RFC 7748, section 6.1) and X448 (section 6.2), and the
@@ -1966,6 +1968,8 @@ void DeriveTests::testMontgomeryWrapRSA(const char* alg)
 	if (strcmp(alg, "X448") == 0)
 		return;
 #endif
+// CKM_RSA_AES_KEY_WRAP is only offered together with CKM_AES_KEY_WRAP_PAD
+#ifdef HAVE_AES_KEY_WRAP_PAD
 	CK_SESSION_HANDLE hSession = openMontgomerySession();
 	const MontgomeryVectors v = montgomeryVectors(alg);
 	CK_RV rv;
@@ -2016,6 +2020,7 @@ void DeriveTests::testMontgomeryWrapRSA(const char* alg)
 	wrappedLen = sizeof(wrapped);
 	rv = CRYPTOKI_F_PTR( C_WrapKey(hSession, &rsaOaep, hRsaPuk, hAlice, wrapped, &wrappedLen) );
 	CPPUNIT_ASSERT(rv == CKR_KEY_NOT_WRAPPABLE);
+#endif
 }
 #endif
 
