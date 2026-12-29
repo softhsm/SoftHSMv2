@@ -106,7 +106,10 @@ void BotanMontgomeryPublicKey::createBotanKey()
 	{
 		if (BotanUtil::byteString2Oid(ec) != BotanUtil::x25519_oid) return;
 
-		ByteString raw = DERUTIL::octet2Raw(a);
+		// The point is the raw key (PKCS#11 v3.1+) or a DER octet string of it
+		ByteString raw = a;
+		if (raw.size() != 32)
+			raw = DERUTIL::octet2Raw(a);
 		if (raw.size() != 32) return;
 
 		std::vector<uint8_t> pub(raw.size());

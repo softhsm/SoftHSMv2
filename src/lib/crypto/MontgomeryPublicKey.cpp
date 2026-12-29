@@ -30,6 +30,9 @@ unsigned long MontgomeryPublicKey::getBitLength() const
 
 unsigned long MontgomeryPublicKey::getOutputLength() const
 {
+	// A raw point (PKCS#11 v3.1+) or a DER octet string of it
+	if (a.size() == 32 || a.size() == 56) return a.size();
+
 	return DERUTIL::octet2Raw(a).size();
 }
 

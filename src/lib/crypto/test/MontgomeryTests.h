@@ -24,6 +24,7 @@ class MontgomeryTests : public CppUnit::TestFixture
 	CPPUNIT_TEST(testSerialisation);
 	CPPUNIT_TEST(testPKCS8);
 	CPPUNIT_TEST(testDerivation);
+	CPPUNIT_TEST(testRawPublicKeyPoint);
 	CPPUNIT_TEST(testDeriveKnownVectorX25519);
 	CPPUNIT_TEST(testDeriveKnownVectorX448);
 	CPPUNIT_TEST(testDeriveRFC7748Section52);
@@ -42,6 +43,7 @@ public:
 	void testSerialisation();
 	void testPKCS8();
 	void testDerivation();
+	void testRawPublicKeyPoint();
 	void testDeriveKnownVectorX25519();
 	void testDeriveKnownVectorX448();
 	void testDeriveRFC7748Section52();

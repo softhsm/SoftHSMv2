@@ -11,4 +11,4 @@ TOKEN_DIR_NAME="tokens-ed448"
 CONFIG_MACRO="WITH_ED448"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-. "$SCRIPT_DIR/eddsa-import-key-test-common.sh"
+. "$SCRIPT_DIR/import-eddsa-key-test-common.sh"

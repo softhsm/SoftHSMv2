@@ -20,12 +20,16 @@
 #include <string.h>
 
 #define X25519_KEYLEN	32
+#ifdef WITH_ED448
 #define X448_KEYLEN	56
+#endif
 
 static size_t keyLength(int nid)
 {
 	if (nid == NID_X25519) return X25519_KEYLEN;
+#ifdef WITH_ED448
 	if (nid == NID_X448) return X448_KEYLEN;
+#endif
 	return 0;
 }
 
@@ -122,7 +126,10 @@ void OSSLMontgomeryPublicKey::createOSSLKey()
 	size_t len = keyLength(nid);
 	if (len == 0) return;
 
-	ByteString raw = DERUTIL::octet2Raw(a);
+	// The point is the raw key (PKCS#11 v3.1+) or a DER octet string of it
+	ByteString raw = a;
+	if (raw.size() != len)
+		raw = DERUTIL::octet2Raw(a);
 	if (raw.size() != len)
 	{
 		ERROR_MSG("Invalid size. Expected: %lu, Actual: %lu", (unsigned long) len, (unsigned long) raw.size());

@@ -13,6 +13,7 @@
 #ifdef WITH_EDDSA
 #include "EDDSAUtil.h"
 #include "DerUtil.h"
+#include "MontgomeryUtil.h"
 #include "log.h"
 #ifdef WITH_OPENSSL
 #include <openssl/opensslv.h>
@@ -121,7 +122,7 @@ static const CK_ULONG maxEddsaContextDataLen = 255;
 	return 0;
 }
 
-/*static*/ CK_RV EDDSAUtil::checkKeyTemplate(CK_OBJECT_CLASS objClass, CK_ATTRIBUTE_PTR pTemplate, CK_ULONG ulCount, ByteString& ecPoint)
+/*static*/ CK_RV EDDSAUtil::checkKeyTemplate(CK_KEY_TYPE keyType, CK_OBJECT_CLASS objClass, CK_ATTRIBUTE_PTR pTemplate, CK_ULONG ulCount, ByteString& ecPoint)
 {
 	const CK_ATTRIBUTE* params = NULL_PTR;
 	const CK_ATTRIBUTE* value = NULL_PTR;
@@ -146,6 +147,23 @@ static const CK_ULONG maxEddsaContextDataLen = 255;
 		INFO_MSG("CKA_EC_PARAMS does not name Ed25519, Ed448, X25519 or X448");
 		return CKR_ATTRIBUTE_VALUE_INVALID;
 	}
+
+	// The CKK_EC_MONTGOMERY keys are X25519 and X448 keys only
+	if (keyType == CKK_EC_MONTGOMERY &&
+	    MontgomeryUtil::getCurveFamily(ByteString((const unsigned char*) params->pValue, params->ulValueLen)) != MontgomeryUtil::Montgomery)
+	{
+		INFO_MSG("CKA_EC_PARAMS does not name X25519 or X448");
+		return CKR_ATTRIBUTE_VALUE_INVALID;
+	}
+
+#ifndef WITH_ED448
+	// X448 comes with Ed448, not every library has them
+	if (keyType == CKK_EC_MONTGOMERY && keyLength == 56)
+	{
+		INFO_MSG("X448 is not supported");
+		return CKR_ATTRIBUTE_VALUE_INVALID;
+	}
+#endif
 
 	// CKA_VALUE of a private key holds the RFC 8032 / RFC 7748 private key bytes
 	if (objClass == CKO_PRIVATE_KEY && value != NULL_PTR && (value->pValue == NULL_PTR || value->ulValueLen != keyLength))

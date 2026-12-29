@@ -1283,9 +1283,11 @@ montgomery_key_material_t* crypto_malloc_montgomery(EVP_PKEY* pkey)
 	case NID_X25519:
 		keyLen = X25519_KEYLEN;
 		break;
+#ifdef WITH_ED448
 	case NID_X448:
 		keyLen = X448_KEYLEN;
 		break;
+#endif
 	default:
 		return NULL;
 	}

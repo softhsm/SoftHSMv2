@@ -122,9 +122,14 @@ bool OSSLMontgomery::generateKeyPair(AsymmetricKeyPair** ppKeyPair, AsymmetricPa
 
 	MontgomeryParameters* params = (MontgomeryParameters*) parameters;
 	int nid = OSSL::byteString2oid(params->getEC());
+	// X448 comes with Ed448, not every library has them
+#ifdef WITH_ED448
 	if (nid != NID_X25519 && nid != NID_X448)
+#else
+	if (nid != NID_X25519)
+#endif
 	{
-		ERROR_MSG("The curve is not X25519 or X448");
+		ERROR_MSG("The curve is not a supported one of X25519 and X448");
 
 		return false;
 	}
@@ -260,8 +265,13 @@ unsigned long OSSLMontgomery::getMinKeySize()
 
 unsigned long OSSLMontgomery::getMaxKeySize()
 {
+#ifdef WITH_ED448
 	// X448 is supported
 	return 448;
+#else
+	// Only X25519 is supported
+	return 255;
+#endif
 }
 
 bool OSSLMontgomery::reconstructKeyPair(AsymmetricKeyPair** ppKeyPair, ByteString& serialisedData)

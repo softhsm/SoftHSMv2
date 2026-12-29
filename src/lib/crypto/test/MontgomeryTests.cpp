@@ -27,11 +27,11 @@
 #include "MontgomeryPublicKey.h"
 #include "MontgomeryPrivateKey.h"
 
-// Botan 2.X only supports X25519
-#ifdef WITH_BOTAN
-	#define MONTGOMERY_HAVE_X448	0
-#else
+// X448 comes with Ed448, which Botan 2.X and some OpenSSL-like libraries do not have
+#ifdef WITH_ED448
 	#define MONTGOMERY_HAVE_X448	1
+#else
+	#define MONTGOMERY_HAVE_X448	0
 #endif
 
 CPPUNIT_TEST_SUITE_REGISTRATION(MontgomeryTests);
@@ -328,6 +328,58 @@ void MontgomeryTests::testDerivation()
 		montgomery->recycleKeyPair(kp1);
 		montgomery->recycleKeyPair(kp2);
 		montgomery->recycleKeyPair(kp3);
+	}
+}
+
+// PKCS#11 v3.1+ gives the public point as the raw key, v3.0 as a DER octet string of it
+void MontgomeryTests::testRawPublicKeyPoint()
+{
+	for (const Curve& c : curves)
+	{
+		MontgomeryParameters* p = new MontgomeryParameters;
+		p->setEC(c.name);
+
+		AsymmetricKeyPair* kp1;
+		AsymmetricKeyPair* kp2;
+		CPPUNIT_ASSERT(montgomery->generateKeyPair(&kp1, p));
+		CPPUNIT_ASSERT(montgomery->generateKeyPair(&kp2, p));
+		montgomery->recycleParameters(p);
+
+		SymmetricKey* expected = NULL;
+		CPPUNIT_ASSERT(montgomery->deriveKey(&expected, kp2->getPublicKey(), kp1->getPrivateKey()));
+
+		ByteString raw = DERUTIL::octet2Raw(((MontgomeryPublicKey*) kp2->getPublicKey())->getA());
+		CPPUNIT_ASSERT(raw.size() == c.keyLen);
+
+		ByteString points[2] = { raw, DERUTIL::raw2Octet(raw) };
+		for (const ByteString& point : points)
+		{
+			MontgomeryPublicKey* pub = (MontgomeryPublicKey*) montgomery->newPublicKey();
+			CPPUNIT_ASSERT(pub != NULL);
+			pub->setEC(c.name);
+			pub->setA(point);
+			CPPUNIT_ASSERT(pub->getOutputLength() == c.keyLen);
+			CPPUNIT_ASSERT(pub->getBitLength() == c.keyLen * 8);
+
+			SymmetricKey* secret = NULL;
+			CPPUNIT_ASSERT(montgomery->deriveKey(&secret, pub, kp1->getPrivateKey()));
+			CPPUNIT_ASSERT(secret->getKeyBits() == expected->getKeyBits());
+
+			montgomery->recycleSymmetricKey(secret);
+			montgomery->recyclePublicKey(pub);
+		}
+
+		// A point of another size is neither
+		MontgomeryPublicKey* pub = (MontgomeryPublicKey*) montgomery->newPublicKey();
+		pub->setEC(c.name);
+		pub->setA(raw.substr(1));
+		SymmetricKey* secret = NULL;
+		CPPUNIT_ASSERT(!montgomery->deriveKey(&secret, pub, kp1->getPrivateKey()));
+		montgomery->recyclePublicKey(pub);
+
+		montgomery->recycleSymmetricKey(expected);
+		montgomery->recycleKeyPair(kp1);
+		montgomery->recycleKeyPair(kp2);
 	}
 }
 

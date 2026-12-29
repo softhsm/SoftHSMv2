@@ -851,7 +851,7 @@ static CK_ULONG getUlongAttr(const std::vector<CK_BYTE>& v)
 
 void DeriveTests::testMontgomeryKeyGen(const char* alg)
 {
-#ifdef WITH_BOTAN
+#ifndef WITH_ED448
 	if (strcmp(alg, "X448") == 0)
 		return;
 #endif
@@ -925,7 +925,7 @@ void DeriveTests::testMontgomeryKeyGen(const char* alg)
 // RFC 7748, section 6
 void DeriveTests::testMontgomeryDeriveKnownAnswer(const char* alg)
 {
-#ifdef WITH_BOTAN
+#ifndef WITH_ED448
 	if (strcmp(alg, "X448") == 0)
 		return;
 #endif
@@ -990,10 +990,130 @@ void DeriveTests::testMontgomeryDeriveKnownAnswer(const char* alg)
 	CPPUNIT_ASSERT(deriveSecret(hSession, hPrk, getAttr(hSession, hPuk, CKA_EC_POINT)) == expected);
 }
 
+// C_CreateObject takes X25519/X448 keys of the curve and size they are given for, and the
+// raw CKA_EC_POINT of PKCS#11 v3.1+ next to the DER octet string of v3.0 (as for #957)
+void DeriveTests::testMontgomeryCreateObjectValidation(const char* alg)
+{
+#ifndef WITH_ED448
+	if (strcmp(alg, "X448") == 0)
+		return;
+#endif
+	std::vector<CK_BYTE> priv, peer, expected;
+	if (strcmp(alg, "X25519") == 0)
+	{
+		priv = fromHex("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a");
+		peer = fromHex("de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f");
+		expected = fromHex("4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742");
+	}
+	else
+	{
+		priv = fromHex("9a8f4925d1519f5775cf46b04b5800d4ee9ee8bae8bc5565d498c28dd9c9baf574a9419744897391006382a6f127ab1d9ac2d8c0a598726b");
+		peer = fromHex("3eb7a829b0cd20f5bcfc0b599b6feccf6da4627107bdb0d4f345b43027d8b972fc3e34fb4232a13ca706dcb57aec3dae07bdc1c67bf33609");
+		expected = fromHex("07fff4181ac6cc95ec1c16a94a0f74d12da232ce40a77552281d282bb60c0b56fd2464c335543936521c24403085d59a449a5037514a879d");
+	}
+	const size_t keyLen = priv.size();
+
+	CK_SESSION_HANDLE hSession = openMontgomerySession();
+	std::vector<CK_BYTE> oid = montgomeryOid(alg);
+	std::vector<CK_BYTE> edwardsOid = montgomeryOid(strcmp(alg, "X448") == 0 ? "Ed448" : "Ed25519");
+	std::vector<CK_BYTE> unknownOid = { 0x06, 0x03, 0x2b, 0x65, 0x72 };
+	const char* name = strcmp(alg, "X448") == 0 ? "curve448" : "curve25519";
+	std::vector<CK_BYTE> printable = { 0x13, (CK_BYTE)strlen(name) };
+	printable.insert(printable.end(), name, name + strlen(name));
+
+	CK_KEY_TYPE keyType = CKK_EC_MONTGOMERY;
+	CK_BBOOL bFalse = CK_FALSE;
+	CK_BBOOL bTrue = CK_TRUE;
+
+	// Private keys
+	CK_OBJECT_CLASS privClass = CKO_PRIVATE_KEY;
+	std::vector<CK_BYTE> shortPriv(priv.begin(), priv.end() - 1);
+	std::vector<CK_BYTE> longPriv(priv);
+	longPriv.push_back(0);
+	struct {
+		const std::vector<CK_BYTE>* params;
+		const std::vector<CK_BYTE>* value;
+		CK_RV expected;
+	} privCases[] = {
+		{ &oid, &priv, CKR_OK },
+		{ &printable, &priv, CKR_OK },
+		{ &oid, &shortPriv, CKR_ATTRIBUTE_VALUE_INVALID },
+		{ &oid, &longPriv, CKR_ATTRIBUTE_VALUE_INVALID },
+		{ &edwardsOid, &priv, CKR_ATTRIBUTE_VALUE_INVALID },
+		{ &unknownOid, &priv, CKR_ATTRIBUTE_VALUE_INVALID },
+	};
+	for (size_t i = 0; i < sizeof(privCases) / sizeof(privCases[0]); i++)
+	{
+		CK_ATTRIBUTE attribs[] = {
+			{ CKA_CLASS, &privClass, sizeof(privClass) },
+			{ CKA_KEY_TYPE, &keyType, sizeof(keyType) },
+			{ CKA_TOKEN, &bFalse, sizeof(bFalse) },
+			{ CKA_PRIVATE, &bTrue, sizeof(bTrue) },
+			{ CKA_DERIVE, &bTrue, sizeof(bTrue) },
+			{ CKA_EC_PARAMS, (CK_VOID_PTR) &(*privCases[i].params)[0], privCases[i].params->size() },
+			{ CKA_VALUE, (CK_VOID_PTR) &(*privCases[i].value)[0], privCases[i].value->size() }
+		};
+		CK_OBJECT_HANDLE hKey = CK_INVALID_HANDLE;
+		CK_RV rv = CRYPTOKI_F_PTR( C_CreateObject(hSession, attribs, sizeof(attribs)/sizeof(CK_ATTRIBUTE), &hKey) );
+		CPPUNIT_ASSERT_EQUAL_MESSAGE("private case " + std::to_string(i), privCases[i].expected, rv);
+		if (rv == CKR_OK)
+		{
+			// The imported key has to be usable
+			CPPUNIT_ASSERT(deriveSecret(hSession, hKey, peer) == expected);
+			CPPUNIT_ASSERT(CRYPTOKI_F_PTR( C_DestroyObject(hSession, hKey) ) == CKR_OK);
+		}
+	}
+
+	// Public keys: the point is kept as a DER octet string whichever form it was given in
+	CK_OBJECT_CLASS pubClass = CKO_PUBLIC_KEY;
+	std::vector<CK_BYTE> der = { 0x04, (CK_BYTE)keyLen };
+	der.insert(der.end(), peer.begin(), peer.end());
+	std::vector<CK_BYTE> shortPoint(peer.begin(), peer.end() - 1);
+	std::vector<CK_BYTE> longPoint(peer);
+	longPoint.push_back(0);
+	std::vector<CK_BYTE> badDer(der);
+	badDer[1] = (CK_BYTE)(keyLen - 1);
+	std::vector<CK_BYTE> badTag(der);
+	badTag[0] = 0x03;
+	struct {
+		const std::vector<CK_BYTE>* params;
+		const std::vector<CK_BYTE>* point;
+		CK_RV expected;
+	} pubCases[] = {
+		{ &oid, &peer, CKR_OK },
+		{ &printable, &peer, CKR_OK },
+		{ &oid, &der, CKR_OK },
+		{ &oid, &shortPoint, CKR_ATTRIBUTE_VALUE_INVALID },
+		{ &oid, &longPoint, CKR_ATTRIBUTE_VALUE_INVALID },
+		{ &oid, &badDer, CKR_ATTRIBUTE_VALUE_INVALID },
+		{ &oid, &badTag, CKR_ATTRIBUTE_VALUE_INVALID },
+		{ &edwardsOid, &peer, CKR_ATTRIBUTE_VALUE_INVALID },
+		{ &unknownOid, &peer, CKR_ATTRIBUTE_VALUE_INVALID },
+	};
+	for (size_t i = 0; i < sizeof(pubCases) / sizeof(pubCases[0]); i++)
+	{
+		CK_ATTRIBUTE attribs[] = {
+			{ CKA_CLASS, &pubClass, sizeof(pubClass) },
+			{ CKA_KEY_TYPE, &keyType, sizeof(keyType) },
+			{ CKA_TOKEN, &bFalse, sizeof(bFalse) },
+			{ CKA_EC_PARAMS, (CK_VOID_PTR) &(*pubCases[i].params)[0], pubCases[i].params->size() },
+			{ CKA_EC_POINT, (CK_VOID_PTR) &(*pubCases[i].point)[0], pubCases[i].point->size() }
+		};
+		CK_OBJECT_HANDLE hKey = CK_INVALID_HANDLE;
+		CK_RV rv = CRYPTOKI_F_PTR( C_CreateObject(hSession, attribs, sizeof(attribs)/sizeof(CK_ATTRIBUTE), &hKey) );
+		CPPUNIT_ASSERT_EQUAL_MESSAGE("public case " + std::to_string(i), pubCases[i].expected, rv);
+		if (rv == CKR_OK)
+		{
+			CPPUNIT_ASSERT(getAttr(hSession, hKey, CKA_EC_POINT) == der);
+			CPPUNIT_ASSERT(CRYPTOKI_F_PTR( C_DestroyObject(hSession, hKey) ) == CKR_OK);
+		}
+	}
+}
+
 // Older versions stored X25519/X448 keys as CKK_EC_EDWARDS objects, such keys must keep deriving.
 void DeriveTests::testLegacyEdwardsDerive(const char* alg)
 {
-#ifdef WITH_BOTAN
+#ifndef WITH_ED448
 	if (strcmp(alg, "X448") == 0)
 		return;
 #endif
@@ -1038,7 +1158,7 @@ void DeriveTests::testLegacyEdwardsDerive(const char* alg)
 
 void DeriveTests::testMontgomeryUnsupportedUses(const char* alg)
 {
-#ifdef WITH_BOTAN
+#ifndef WITH_ED448
 	if (strcmp(alg, "X448") == 0)
 		return;
 #endif
@@ -1134,7 +1254,7 @@ void DeriveTests::testMontgomeryUnsupportedUses(const char* alg)
 
 void DeriveTests::testMontgomeryCurveChecks(const char* alg)
 {
-#ifdef WITH_BOTAN
+#ifndef WITH_ED448
 	if (strcmp(alg, "X448") == 0)
 		return;
 #endif
@@ -1198,7 +1318,7 @@ void DeriveTests::testMontgomeryCurveChecks(const char* alg)
 
 void DeriveTests::testMontgomeryTokenPersistence(const char* alg)
 {
-#ifdef WITH_BOTAN
+#ifndef WITH_ED448
 	if (strcmp(alg, "X448") == 0)
 		return;
 #endif
@@ -1291,7 +1411,7 @@ void DeriveTests::testMontgomeryTokenPersistence(const char* alg)
 
 void DeriveTests::testMontgomeryWrapUnwrap(const char* alg)
 {
-#ifdef WITH_BOTAN
+#ifndef WITH_ED448
 	if (strcmp(alg, "X448") == 0)
 		return;
 #endif
@@ -1449,7 +1569,7 @@ CK_RV DeriveTests::unwrapMontgomeryKey(CK_SESSION_HANDLE hSession, CK_MECHANISM_
 // RFC 7748, sections 5.2 and 6: the published scalar multiplication vectors through ECDH
 void DeriveTests::testMontgomeryDeriveRFC7748(const char* alg)
 {
-#ifdef WITH_BOTAN
+#ifndef WITH_ED448
 	if (strcmp(alg, "X448") == 0)
 		return;
 #endif
@@ -1556,7 +1676,7 @@ void DeriveTests::testMontgomeryDeriveRFC7748(const char* alg)
 // Known answer wrapping of the private key of RFC 7748 Alice, in PKCS#8, and unwrapping of the blobs
 void DeriveTests::testMontgomeryWrapKnownAnswer(const char* alg)
 {
-#ifdef WITH_BOTAN
+#ifndef WITH_ED448
 	if (strcmp(alg, "X448") == 0)
 		return;
 #endif
@@ -1616,7 +1736,7 @@ void DeriveTests::testMontgomeryWrapKnownAnswer(const char* alg)
 // The attributes of unwrapped Montgomery keys
 void DeriveTests::testMontgomeryUnwrapAttributes(const char* alg)
 {
-#ifdef WITH_BOTAN
+#ifndef WITH_ED448
 	if (strcmp(alg, "X448") == 0)
 		return;
 #endif
@@ -1709,7 +1829,7 @@ void DeriveTests::testMontgomeryUnwrapAttributes(const char* alg)
 // Wrapping and unwrapping Montgomery keys that is refused
 void DeriveTests::testMontgomeryWrapUnwrapNegative(const char* alg)
 {
-#ifdef WITH_BOTAN
+#ifndef WITH_ED448
 	if (strcmp(alg, "X448") == 0)
 		return;
 #endif
@@ -1842,7 +1962,7 @@ void DeriveTests::testMontgomeryWrapUnwrapNegative(const char* alg)
 // mechanisms that are for secret keys only
 void DeriveTests::testMontgomeryWrapRSA(const char* alg)
 {
-#ifdef WITH_BOTAN
+#ifndef WITH_ED448
 	if (strcmp(alg, "X448") == 0)
 		return;
 #endif

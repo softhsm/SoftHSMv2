@@ -10,4 +10,4 @@ OPENSSL_ALGO="ED25519"
 TOKEN_DIR_NAME="tokens-ed25519"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-. "$SCRIPT_DIR/eddsa-import-key-test-common.sh"
+. "$SCRIPT_DIR/import-eddsa-key-test-common.sh"

@@ -16037,11 +16037,11 @@ CK_RV SoftHSM::CreateObject(CK_SESSION_HANDLE hSession, CK_ATTRIBUTE_PTR pTempla
 	}
 
 #ifdef WITH_EDDSA
-	// Refuse Edwards keys that could never be used, instead of failing at first use
+	// Refuse Edwards and Montgomery keys that could never be used, instead of failing at first use
 	ByteString edEcPoint;
-	if (op == OBJECT_OP_CREATE && keyType == CKK_EC_EDWARDS && (objClass == CKO_PUBLIC_KEY || objClass == CKO_PRIVATE_KEY))
+	if (op == OBJECT_OP_CREATE && (keyType == CKK_EC_EDWARDS || keyType == CKK_EC_MONTGOMERY) && (objClass == CKO_PUBLIC_KEY || objClass == CKO_PRIVATE_KEY))
 	{
-		rv = EDDSAUtil::checkKeyTemplate(objClass, attribs, attribsCount, edEcPoint);
+		rv = EDDSAUtil::checkKeyTemplate(keyType, objClass, attribs, attribsCount, edEcPoint);
 		if (rv != CKR_OK)
 			return rv;
 	}

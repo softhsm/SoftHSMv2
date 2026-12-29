@@ -20,12 +20,16 @@
 #include <string.h>
 
 #define X25519_KEYLEN	32
+#ifdef WITH_ED448
 #define X448_KEYLEN	56
+#endif
 
 static size_t keyLength(int nid)
 {
 	if (nid == NID_X25519) return X25519_KEYLEN;
+#ifdef WITH_ED448
 	if (nid == NID_X448) return X448_KEYLEN;
+#endif
 	return 0;
 }
 
