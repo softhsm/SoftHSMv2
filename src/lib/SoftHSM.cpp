@@ -105,6 +105,13 @@
 #include <stdlib.h>
 #include <algorithm>
 #include <stdexcept>
+#if defined(WITH_OPENSSL)
+#include <openssl/opensslv.h>
+#if OPENSSL_VERSION_NUMBER >= 0x30000000L
+#include <openssl/evp.h>
+#include <openssl/err.h>
+#endif
+#endif
 
 #ifdef _WIN32
 #include <process.h>
@@ -1003,6 +1010,31 @@ void SoftHSM::prepareSupportedMechanisms(std::map<std::string, CK_MECHANISM_TYPE
 		}
 		while (pos < mechs.length() && prev < mechs.length());
 	}
+
+#if defined(WITH_OPENSSL) && OPENSSL_VERSION_NUMBER >= 0x30000000L
+	// Single DES is only provided by the OpenSSL 3 legacy provider. Do not
+	// advertise mechanisms that cannot be initialised.
+	// An expected fetch failure must not leave a stale entry in the error queue.
+	ERR_set_mark();
+	EVP_CIPHER* desEcb = EVP_CIPHER_fetch(NULL, "DES-ECB", NULL);
+	ERR_pop_to_mark();
+	if (desEcb == NULL)
+	{
+		INFO_MSG("Single DES unavailable (OpenSSL legacy provider not loaded); disabling single DES mechanisms");
+		// Keys of CKK_DES get a CKA_CHECK_VALUE computed with DES-ECB; without it
+		// generated keys would have an empty check value, so no key generation either.
+		supportedMechanisms.remove(CKM_DES_KEY_GEN);
+		supportedMechanisms.remove(CKM_DES_ECB);
+		supportedMechanisms.remove(CKM_DES_CBC);
+		supportedMechanisms.remove(CKM_DES_CBC_PAD);
+		supportedMechanisms.remove(CKM_DES_ECB_ENCRYPT_DATA);
+		supportedMechanisms.remove(CKM_DES_CBC_ENCRYPT_DATA);
+	}
+	else
+	{
+		EVP_CIPHER_free(desEcb);
+	}
+#endif
 
 	nrSupportedMechanisms = supportedMechanisms.size();
 }
