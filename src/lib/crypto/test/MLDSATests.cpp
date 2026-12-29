@@ -142,6 +142,7 @@ void MLDSATests::testDeserialisationLengths()
 {
 	const size_t valueLengths[] = { MLDSAParameters::ML_DSA_44_PRIV_LENGTH, MLDSAParameters::ML_DSA_65_PRIV_LENGTH, MLDSAParameters::ML_DSA_87_PRIV_LENGTH };
 	const size_t seedLen = MLDSAParameters::ML_DSA_SEED_LENGTH;
+	// An empty seed is valid (expanded-only key); other lengths must be exactly seedLen
 	const size_t seedLengths[] = { 0, 1, seedLen - 1, seedLen, seedLen + 1 };
 
 	for (size_t valueLen : valueLengths)
@@ -151,7 +152,7 @@ void MLDSATests::testDeserialisationLengths()
 			ByteString serialised = filledBytes(len, 0x5a).serialise() + filledBytes(valueLen, 0xa5).serialise();
 			MLDSAPrivateKey* priv = (MLDSAPrivateKey*) mldsa->newPrivateKey();
 			CPPUNIT_ASSERT(priv != NULL);
-			CPPUNIT_ASSERT(priv->deserialise(serialised) == (len == seedLen));
+			CPPUNIT_ASSERT(priv->deserialise(serialised) == (len == 0 || len == seedLen));
 			mldsa->recyclePrivateKey(priv);
 		}
 	}
@@ -191,6 +192,87 @@ void MLDSATests::testDeserialisationLengths()
 	CPPUNIT_ASSERT(priv->getSeed() == seed);
 	CPPUNIT_ASSERT(priv->getValue() == value);
 	mldsa->recyclePrivateKey(priv);
+}
+
+static ByteString derLength(size_t len)
+{
+	ByteString r;
+	if (len < 0x80)
+	{
+		r.resize(1);
+		r[0] = (unsigned char)len;
+	}
+	else
+	{
+		r.resize(3);
+		r[0] = 0x82;
+		r[1] = (unsigned char)(len >> 8);
+		r[2] = (unsigned char)(len & 0xff);
+	}
+	return r;
+}
+
+static ByteString derTLV(unsigned char tag, const ByteString& content)
+{
+	ByteString r;
+	r.resize(1);
+	r[0] = tag;
+	return r + derLength(content.size()) + content;
+}
+
+// Build PKCS#8 containing only the expandedKey CHOICE (no seed)
+static ByteString expandedOnlyPKCS8(unsigned long parameterSet, const ByteString& expanded)
+{
+	unsigned char oidLast = 0;
+	switch (parameterSet)
+	{
+		case CKP_ML_DSA_44: oidLast = 0x11; break;
+		case CKP_ML_DSA_65: oidLast = 0x12; break;
+		case CKP_ML_DSA_87: oidLast = 0x13; break;
+	}
+	ByteString oid("0609608648016503040300");
+	oid[oid.size() - 1] = oidLast;
+	ByteString version("020100");
+	return derTLV(0x30, version + derTLV(0x30, oid) + derTLV(0x04, derTLV(0x04, expanded)));
+}
+
+void MLDSATests::testExpandedOnlyKey()
+{
+	for (const unsigned long parameterSet : allParameterSets)
+	{
+		MLDSAParameters *p = new MLDSAParameters();
+		p->setParameterSet(parameterSet);
+		AsymmetricKeyPair *kp;
+		CPPUNIT_ASSERT(mldsa->generateKeyPair(&kp, p));
+		MLDSAPrivateKey *gen = (MLDSAPrivateKey *)kp->getPrivateKey();
+
+		// Import a PKCS#8 holding only the expanded private key
+		ByteString pkcs8 = expandedOnlyPKCS8(parameterSet, gen->getValue());
+		MLDSAPrivateKey *priv = (MLDSAPrivateKey *)mldsa->newPrivateKey();
+		CPPUNIT_ASSERT(priv->PKCS8Decode(pkcs8));
+		CPPUNIT_ASSERT(priv->getSeed().size() == 0);
+		CPPUNIT_ASSERT(priv->getValue() == gen->getValue());
+		CPPUNIT_ASSERT(priv->getParameterSet() == parameterSet);
+
+		// Restore from own serialisation
+		ByteString ser = priv->serialise();
+		PrivateKey *restored = NULL;
+		CPPUNIT_ASSERT(mldsa->reconstructPrivateKey(&restored, ser));
+		MLDSAPrivateKey *rPriv = (MLDSAPrivateKey *)restored;
+		CPPUNIT_ASSERT(rPriv->getSeed().size() == 0);
+		CPPUNIT_ASSERT(rPriv->getValue() == gen->getValue());
+
+		// Sign with the restored key, verify with the original public key
+		ByteString data("0102030405060708");
+		ByteString sig;
+		CPPUNIT_ASSERT(mldsa->sign(rPriv, data, sig, AsymMech::MLDSA));
+		CPPUNIT_ASSERT(mldsa->verify(kp->getPublicKey(), data, sig, AsymMech::MLDSA));
+
+		mldsa->recyclePrivateKey(rPriv);
+		mldsa->recyclePrivateKey(priv);
+		mldsa->recycleParameters(p);
+		mldsa->recycleKeyPair(kp);
+	}
 }
 
 void MLDSATests::testPKCS8()
