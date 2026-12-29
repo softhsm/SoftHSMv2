@@ -11,7 +11,6 @@
  *****************************************************************************/
 
 #include <config.h>
-#define UTIL_OSSL
 #include "softhsm2-util.h"
 #include "softhsm2-util-ossl.h"
 

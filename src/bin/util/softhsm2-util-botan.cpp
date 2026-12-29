@@ -31,7 +31,6 @@
  *****************************************************************************/
 
 #include <config.h>
-#define UTIL_BOTAN
 #include "softhsm2-util.h"
 #include "softhsm2-util-botan.h"
 
