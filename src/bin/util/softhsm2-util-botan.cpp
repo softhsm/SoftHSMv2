@@ -961,7 +961,7 @@ int crypto_save_montgomery
 		return 1;
 	}
 
-	printf("The key pair has been imported.\n");
+	printf("The X25519/X448 key pair with label=%s has been imported.\n", label);
 
 	return 0;
 }

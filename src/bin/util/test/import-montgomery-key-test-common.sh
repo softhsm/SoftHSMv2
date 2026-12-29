@@ -17,13 +17,9 @@
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/test-common.sh"
 
-if ! is_eddsa_module ; then
+# is_eddsa_module looks for an OpenSSL-only string, so ask config.h instead
+if ! build_has WITH_EDDSA ; then
 	echo "This test requires SoftHSM2 with EDDSA support, skipping." >&2
-	exit 77
-fi
-
-if is_botan_module ; then
-	echo "This test requires the OpenSSL-based SoftHSM2, skipping." >&2
 	exit 77
 fi
 
