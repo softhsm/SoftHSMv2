@@ -18,6 +18,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+CK_FUNCTION_LIST_PTR p11;
+
 #ifdef __GLIBC__
 #define _GNU_SOURCE_COOKIE 1
 #endif
@@ -71,7 +73,7 @@ static void check(bool cond, const char* what)
 static Cookie gCookie;
 
 // Interposes libc's fopen for the whole executable (including the importer).
-extern "C" FILE* fopen(const char* path, const char* mode)
+extern "C" FILE* fopen(const char* path, const char*)
 {
 	if (strcmp(path, "cookie-key") == 0)
 	{
@@ -79,8 +81,6 @@ extern "C" FILE* fopen(const char* path, const char* mode)
 	}
 	return NULL;
 }
-
-CK_FUNCTION_LIST_PTR p11;
 
 static int createCalls = 0;
 static CK_ULONG createdValueLen = 0;
