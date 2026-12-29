@@ -92,10 +92,10 @@ void HandleManagerTests::testHandleManager()
 	CK_OBJECT_HANDLE hObject4;
 	CK_OBJECT_HANDLE hObject5;
 
-	// Sessions are passed as Session* but HandleManager never dereferences
-	// them, so casts from any unique pointer work.
-	Session* session  = reinterpret_cast<Session*>(&hSession);
-	Session* session2 = reinterpret_cast<Session*>(&hSession2);
+	// addSession() takes a reference to the session, so they must be real sessions
+	Slot slot(NULL, slotID, NULL);
+	Session* session  = new Session(&slot, false, NULL, NULL);
+	Session* session2 = new Session(&slot, false, NULL, NULL);
 
 	// Objects must be real OSObjects because addSessionObject acquires and
 	// the cleanup paths release. Each starts at refcount=1.
@@ -108,13 +108,19 @@ void HandleManagerTests::testHandleManager()
 	// Check session object management.
 	hSession = handleManager->addSession(slotID, session);
 	CPPUNIT_ASSERT(hSession != CK_INVALID_HANDLE);
-	CPPUNIT_ASSERT(session == handleManager->getSession(hSession));
+	CPPUNIT_ASSERT(session == handleManager->getSession(hSession).get());
 	CPPUNIT_ASSERT_NO_THROW(handleManager->sessionClosed(123124));
 	handleManager->sessionClosed(hSession);
-	CPPUNIT_ASSERT(NULL == handleManager->getSession(hSession));
+	CPPUNIT_ASSERT(NULL == handleManager->getSession(hSession).get());
 
-	// Add an object, hSession doesn't have to exist
-	hObject = handleManager->addSessionObject(slotID, 4412412, true, object);
+	// An object cannot be added for a session that is not open
+	CPPUNIT_ASSERT(handleManager->addSessionObject(slotID, hSession, true, object) == CK_INVALID_HANDLE);
+	CPPUNIT_ASSERT(handleManager->addSessionObject(slotID, 4412412, true, object) == CK_INVALID_HANDLE);
+
+	// Add an object to an open session
+	hSession = handleManager->addSession(slotID, session);
+	CPPUNIT_ASSERT(hSession != CK_INVALID_HANDLE);
+	hObject = handleManager->addSessionObject(slotID, hSession, true, object);
 	CPPUNIT_ASSERT(hObject != CK_INVALID_HANDLE);
 	CPPUNIT_ASSERT(object == handleManager->getObject(hObject).get());
 	handleManager->sessionClosed(4412412);
@@ -125,10 +131,13 @@ void HandleManagerTests::testHandleManager()
 	CPPUNIT_ASSERT(NULL == handleManager->getObject(hObject).get());
 
 	// Add an object and then destroy it.
-	hObject = handleManager->addSessionObject(slotID, 4412412, true, object);
+	hSession = handleManager->addSession(slotID, session);
+	CPPUNIT_ASSERT(hSession != CK_INVALID_HANDLE);
+	hObject = handleManager->addSessionObject(slotID, hSession, true, object);
 	CPPUNIT_ASSERT(hObject != CK_INVALID_HANDLE);
 	handleManager->destroyObject(hObject);
 	CPPUNIT_ASSERT(NULL == handleManager->getObject(hObject).get());
+	handleManager->sessionClosed(hSession);
 
 	hObject = handleManager->addTokenObject(slotID, false, object);
 	CPPUNIT_ASSERT(hObject != CK_INVALID_HANDLE);
@@ -138,7 +147,7 @@ void HandleManagerTests::testHandleManager()
 	// Create a valid session again
 	hSession = handleManager->addSession(slotID, session);
 	CPPUNIT_ASSERT(hSession != CK_INVALID_HANDLE);
-	CPPUNIT_ASSERT(session == handleManager->getSession(hSession));
+	CPPUNIT_ASSERT(session == handleManager->getSession(hSession).get());
 
 	// Now some magic with a couple of objects
 	hObject = handleManager->addTokenObject(slotID, false, object);
@@ -178,7 +187,7 @@ void HandleManagerTests::testHandleManager()
 
 	hSession2 = handleManager->addSession(slotID, session2);
 	CPPUNIT_ASSERT(hSession2 != CK_INVALID_HANDLE);
-	CPPUNIT_ASSERT(session2 == handleManager->getSession(hSession2));
+	CPPUNIT_ASSERT(session2 == handleManager->getSession(hSession2).get());
 
 	handleManager->sessionClosed(hSession);
 	CPPUNIT_ASSERT(object == handleManager->getObject(hObject).get()); // token object stays
@@ -187,15 +196,15 @@ void HandleManagerTests::testHandleManager()
 	// Closing the last session cascades into allSessionsClosed.
 	handleManager->sessionClosed(hSession2);
 	CPPUNIT_ASSERT(NULL == handleManager->getObject(hObject).get());
-	CPPUNIT_ASSERT(NULL == handleManager->getSession(hSession));
-	CPPUNIT_ASSERT(NULL == handleManager->getSession(hSession2));
+	CPPUNIT_ASSERT(NULL == handleManager->getSession(hSession).get());
+	CPPUNIT_ASSERT(NULL == handleManager->getSession(hSession2).get());
 
 	// Bulk close
 	hSession  = handleManager->addSession(slotID, session);
 	hSession2 = handleManager->addSession(slotID, session2);
 	handleManager->allSessionsClosed(slotID);
-	CPPUNIT_ASSERT(NULL == handleManager->getSession(hSession));
-	CPPUNIT_ASSERT(NULL == handleManager->getSession(hSession2));
+	CPPUNIT_ASSERT(NULL == handleManager->getSession(hSession).get());
+	CPPUNIT_ASSERT(NULL == handleManager->getSession(hSession2).get());
 
 	// At this point HandleManager holds no references to any of our test
 	// objects; refcount on each should be 1 (the "creating" ref we still own).
@@ -205,13 +214,17 @@ void HandleManagerTests::testHandleManager()
 	object3->release();
 	object4->release();
 	object5->release();
+
+	session->release();
+	session2->release();
 }
 
 void HandleManagerTests::testObjectReference()
 {
 	CK_SLOT_ID slotID = 1234;
 	CK_SESSION_HANDLE hSession;
-	Session* session = reinterpret_cast<Session*>(&hSession);
+	Slot slot(NULL, slotID, NULL);
+	Session* session = new Session(&slot, false, NULL, NULL);
 
 	// Session closed
 	bool deleted = false;
@@ -258,4 +271,74 @@ void HandleManagerTests::testObjectReference()
 	CPPUNIT_ASSERT(NULL == handleManager->getObject(hObject).get());
 
 	handleManager->sessionClosed(hSession);
+
+	session->release();
+}
+
+// A reference returned by getSession() must keep the session alive when it is closed
+// meanwhile and the session manager drops its reference.
+void HandleManagerTests::testGetSessionKeepsSessionAlive()
+{
+	CK_SLOT_ID slotID = 1234;
+	Slot slot(NULL, slotID, NULL);
+	Session* session = new Session(&slot, true, NULL, NULL);
+
+	CK_SESSION_HANDLE hSession = handleManager->addSession(slotID, session);
+	CPPUNIT_ASSERT(hSession != CK_INVALID_HANDLE);
+
+	{
+		SessionRef ref = handleManager->getSession(hSession);
+		CPPUNIT_ASSERT(session == ref);
+
+		// What a concurrent C_CloseSession does: the handle manager and then the
+		// session manager drop their references.
+		handleManager->sessionClosed(hSession);
+		session->release();
+		CPPUNIT_ASSERT(NULL == handleManager->getSession(hSession).get());
+
+		// Still usable, not freed yet
+		CPPUNIT_ASSERT(ref->isRW());
+	}
+}
+
+// A session object must not be registered for a session that is already closed: nothing
+// would remove it again until all sessions of the slot are closed.
+void HandleManagerTests::testAddSessionObjectForClosedSession()
+{
+	CK_SLOT_ID slotID = 1234;
+	Slot slot(NULL, slotID, NULL);
+	Session* session = new Session(&slot, false, NULL, NULL);
+
+	CK_SESSION_HANDLE hSession = handleManager->addSession(slotID, session);
+	CPPUNIT_ASSERT(hSession != CK_INVALID_HANDLE);
+
+	// An open session accepts the object
+	bool deleted = false;
+	OSObject* object = new TestOSObject(&deleted);
+	CK_OBJECT_HANDLE hObject = handleManager->addSessionObject(slotID, hSession, false, object);
+	CPPUNIT_ASSERT(hObject != CK_INVALID_HANDLE);
+
+	// The session is closed meanwhile
+	handleManager->sessionClosed(hSession);
+	CPPUNIT_ASSERT(NULL == handleManager->getObject(hObject).get());
+	object->release();
+	CPPUNIT_ASSERT(deleted);
+
+	// A closed session does not
+	deleted = false;
+	object = new TestOSObject(&deleted);
+	CPPUNIT_ASSERT(handleManager->addSessionObject(slotID, hSession, false, object) == CK_INVALID_HANDLE);
+
+	// The handle manager must not hold on to the object
+	object->release();
+	CPPUNIT_ASSERT(deleted);
+
+	// Neither does a session handle that was never issued
+	deleted = false;
+	object = new TestOSObject(&deleted);
+	CPPUNIT_ASSERT(handleManager->addSessionObject(slotID, 987654, false, object) == CK_INVALID_HANDLE);
+	object->release();
+	CPPUNIT_ASSERT(deleted);
+
+	session->release();
 }

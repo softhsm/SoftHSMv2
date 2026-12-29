@@ -41,12 +41,16 @@ class SessionManagerTests : public CppUnit::TestFixture
 	CPPUNIT_TEST(testOpenClose);
 	CPPUNIT_TEST(testSessionInfo);
 	CPPUNIT_TEST(testPrivateOperation);
+	CPPUNIT_TEST(testCloseWhileHeld);
+	CPPUNIT_TEST(testCloseStaleSessionKeepsReplacement);
 	CPPUNIT_TEST_SUITE_END();
 
 public:
 	void testOpenClose();
 	void testSessionInfo();
 	void testPrivateOperation();
+	void testCloseWhileHeld();
+	void testCloseStaleSessionKeepsReplacement();
 
 	void setUp();
 	void tearDown();

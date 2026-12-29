@@ -96,8 +96,10 @@ void SessionObjectStore::getObjects(CK_SLOT_ID slotID, std::set<OSObject*> &inOb
 	}
 }
 
-// Create a new object
-SessionObject* SessionObjectStore::createObject(CK_SLOT_ID slotID, CK_SESSION_HANDLE hSession, bool isPrivate)
+// Create a new object. The creator's reference is taken while the store lock is held: a
+// concurrent logout, session close or store wipe drops the store's reference and must not
+// free the object under a creator that is still filling it in.
+OSObjectRef SessionObjectStore::createObject(CK_SLOT_ID slotID, CK_SESSION_HANDLE hSession, bool isPrivate)
 {
 	// Create the new object file
 	SessionObject* newObject = new SessionObject(this, slotID, hSession, isPrivate);
@@ -108,7 +110,7 @@ SessionObject* SessionObjectStore::createObject(CK_SLOT_ID slotID, CK_SESSION_HA
 
 		delete newObject;
 
-		return NULL;
+		return OSObjectRef();
 	}
 
 	// Now add it to the set of objects
@@ -119,7 +121,7 @@ SessionObject* SessionObjectStore::createObject(CK_SLOT_ID slotID, CK_SESSION_HA
 
 	DEBUG_MSG("(0x%08X) Created new object (0x%08X)", this, newObject);
 
-	return newObject;
+	return OSObjectRef(newObject);
 }
 
 // Delete an object
