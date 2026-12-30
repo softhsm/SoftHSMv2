@@ -969,6 +969,35 @@ void ObjectFileTests::testConcurrentRefresh()
 	CPPUNIT_ASSERT_EQUAL(0UL, lostInWriter);
 	CPPUNIT_ASSERT_EQUAL(0UL, failedCommits);
 	CPPUNIT_ASSERT_EQUAL(rounds, testObject.getUnsignedLongValue(CKA_VALUE_BITS, 0));
+
+	// An update from another instance makes the next refresh read the file back
+	ObjectFile otherObject(NULL, "testdir/test.object", DEFAULT_UMASK, "testdir/test.lock");
+	const unsigned long updates = 1000;
+	std::atomic<bool> updated(false);
+	std::atomic<unsigned long> missingInReload(0);
+	unsigned long missedUpdates = 0;
+
+	std::thread reader3([&]()
+	{
+		while (!updated)
+		{
+			if (!testObject.attributeExists(CKA_TOKEN)) missingInReload++;
+		}
+	});
+
+	for (unsigned long i = 1; i <= updates; i++)
+	{
+		otherObject.setAttribute(CKA_VALUE_BITS, OSAttribute(rounds + i));
+		testObject.isValid();
+
+		if (testObject.getUnsignedLongValue(CKA_VALUE_BITS, 0) != rounds + i) missedUpdates++;
+	}
+
+	updated = true;
+	reader3.join();
+
+	CPPUNIT_ASSERT_EQUAL(0UL, missingInReload.load());
+	CPPUNIT_ASSERT_EQUAL(0UL, missedUpdates);
 }
 
 void ObjectFileTests::testConcurrentAbort()
