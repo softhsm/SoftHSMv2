@@ -403,7 +403,7 @@ bool OSToken::deleteObject(OSObject* object)
 	std::string objectFilename = fileObject->getFilename();
 
 	// Attempt to delete the file
-	if (!tokenDir->remove(objectFilename))
+	if (!fileObject->removeFrom(*tokenDir))
 	{
 		ERROR_MSG("Failed to delete object file %s", objectFilename.c_str());
 
@@ -522,7 +522,7 @@ bool OSToken::resetToken(const ByteString& label)
 		std::string objectFilename = fileObject->getFilename();
 
 		// Attempt to delete the file
-		if (!tokenDir->remove(objectFilename))
+		if (!fileObject->removeFrom(*tokenDir))
 		{
 			ERROR_MSG("Failed to delete object file %s", objectFilename.c_str());
 

@@ -558,3 +558,43 @@ void OSTokenTests::testClearToken()
 	CPPUNIT_ASSERT(!clearedToken.isValid());
 }
 
+#ifndef _WIN32
+// An object that was deleted must not come back when another instance writes it
+void OSTokenTests::testWriteAfterDelete()
+{
+	ByteString label = "AABBCCDDEEFF";
+	ByteString serial = "1234567890";
+	ByteString id = "112233445566";
+
+	OSToken* testToken = OSToken::createToken("./testdir", "testToken", DEFAULT_UMASK, label, serial);
+	CPPUNIT_ASSERT(testToken != NULL);
+
+	OSObject* object = testToken->createObject();
+	CPPUNIT_ASSERT(object != NULL);
+	CPPUNIT_ASSERT(object->setAttribute(CKA_ID, OSAttribute(id)));
+
+	std::string name = dynamic_cast<ObjectFile*>(object)->getFilename();
+	std::string path = "./testdir/testToken/" + name;
+	std::string lockPath = "./testdir/testToken/" + dynamic_cast<ObjectFile*>(object)->getLockname();
+
+	// The same object, as seen by another process
+	ObjectFile other(NULL, path, DEFAULT_UMASK, lockPath);
+	CPPUNIT_ASSERT(other.isValid());
+
+	// Left behind by a process that was killed while writing
+	{
+		File leftover(path + ".new", DEFAULT_UMASK, true, true, true);
+		CPPUNIT_ASSERT(leftover.isValid());
+	}
+
+	CPPUNIT_ASSERT(testToken->deleteObject(object));
+	CPPUNIT_ASSERT(!File::exists(path));
+	CPPUNIT_ASSERT(!File::exists(path + ".new"));
+
+	CPPUNIT_ASSERT(!other.setAttribute(CKA_ID, OSAttribute(id)));
+	CPPUNIT_ASSERT(!File::exists(path));
+	CPPUNIT_ASSERT(!File::exists(path + ".new"));
+
+	delete testToken;
+}
+#endif

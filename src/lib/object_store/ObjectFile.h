@@ -34,6 +34,7 @@
 #define _SOFTHSM_V2_OBJECTFILE_H
 
 #include "config.h"
+#include "Directory.h"
 #include "File.h"
 #include "Generation.h"
 #include "ByteString.h"
@@ -89,6 +90,9 @@ public:
 	// Returns the file name of the lock
 	std::string getLockname() const;
 
+	// Remove the object from the token directory
+	bool removeFrom(Directory& dir);
+
 	// Start an attribute set transaction; this method is used when - for
 	// example - a key is generated and all its attributes need to be
 	// persisted in one go.
@@ -117,10 +121,16 @@ private:
 	void refresh(bool isFirstTime = false);
 
 	// Write the object to background storage
-	void store(bool isCommit = false);
+	void store(bool isCommit = false, bool isNew = false);
 
 	// Store subroutine
 	bool writeAttributes(File &objectFile);
+
+	// Write the generation number and the attributes to a file
+	bool writeContents(File &objectFile);
+
+	// Write a new file and move it over the old one
+	void replaceObject(bool isNew);
 
 	// Discard the cached attributes
 	void discardAttributes();

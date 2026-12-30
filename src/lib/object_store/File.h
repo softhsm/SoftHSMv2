@@ -122,6 +122,12 @@ public:
 	// Flush the buffered stream to background storage
 	bool flush();
 
+	// Give the file the same owner, group and mode as the other file
+	bool copyOwnership(File& other);
+
+	// Flush the file and move it to a new path, replacing any existing file
+	bool moveTo(const std::string& newPath);
+
 private:
 	// The file path
 	std::string path;

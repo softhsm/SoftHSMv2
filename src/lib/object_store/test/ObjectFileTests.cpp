@@ -33,6 +33,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef _WIN32
+#include <signal.h>
+#include <sys/resource.h>
+#endif
 #include <cppunit/extensions/HelperMacros.h>
 #include "ObjectFileTests.h"
 #include "ObjectFile.h"
@@ -913,3 +917,44 @@ void ObjectFileTests::testDestroyObjectFails()
 	CPPUNIT_ASSERT(!testIF->destroyObject());
 }
 
+// A write that fails halfway must not damage the object on disk
+void ObjectFileTests::testFailedWrite()
+{
+#ifndef _WIN32
+	ByteString id = "0102030405060708";
+	ByteString value;
+	value.resize(65536);
+
+	{
+		ObjectFile testObject(NULL, "testdir/test.object", DEFAULT_UMASK, "testdir/test.lock", true);
+		CPPUNIT_ASSERT(testObject.isValid());
+		CPPUNIT_ASSERT(testObject.setAttribute(CKA_ID, OSAttribute(id)));
+
+		// Make the write fail after 4096 bytes
+		struct rlimit oldLimit, newLimit;
+		CPPUNIT_ASSERT(getrlimit(RLIMIT_FSIZE, &oldLimit) == 0);
+		newLimit = oldLimit;
+		newLimit.rlim_cur = 4096;
+		void (*oldHandler)(int) = signal(SIGXFSZ, SIG_IGN);
+		CPPUNIT_ASSERT(setrlimit(RLIMIT_FSIZE, &newLimit) == 0);
+
+		bool stored = testObject.setAttribute(CKA_VALUE, OSAttribute(value));
+
+		CPPUNIT_ASSERT(setrlimit(RLIMIT_FSIZE, &oldLimit) == 0);
+		signal(SIGXFSZ, oldHandler);
+
+		CPPUNIT_ASSERT(!stored);
+		CPPUNIT_ASSERT(!File::exists("testdir/test.object.new"));
+	}
+
+	ObjectFile testObject(NULL, "testdir/test.object", DEFAULT_UMASK, "testdir/test.lock");
+	CPPUNIT_ASSERT(testObject.isValid());
+	CPPUNIT_ASSERT(testObject.attributeExists(CKA_ID));
+	CPPUNIT_ASSERT(testObject.getAttribute(CKA_ID).getByteStringValue() == id);
+	CPPUNIT_ASSERT(!testObject.attributeExists(CKA_VALUE));
+
+	// The object can still be updated
+	CPPUNIT_ASSERT(testObject.setAttribute(CKA_VALUE, OSAttribute(value)));
+	CPPUNIT_ASSERT(testObject.getAttribute(CKA_VALUE).getByteStringValue() == value);
+#endif
+}
