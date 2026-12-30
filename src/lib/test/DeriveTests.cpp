@@ -292,7 +292,29 @@ CK_RV DeriveTests::generateDes3Key(CK_SESSION_HANDLE hSession, CK_BBOOL bToken, 
 			     &hKey) );
 }
 
-void DeriveTests::dhDerive(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hPublicKey, CK_OBJECT_HANDLE hPrivateKey, CK_OBJECT_HANDLE &hKey)
+// Check the KCV against the bytes actually returned by a block cipher.
+void DeriveTests::checkCipherKCV(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hKey, CK_MECHANISM_TYPE type)
+{
+	CK_BYTE check[3];
+	CK_ATTRIBUTE attr = { CKA_CHECK_VALUE, check, sizeof(check) };
+	CK_RV rv = CRYPTOKI_F_PTR( C_GetAttributeValue(hSession, hKey, &attr, 1) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	CPPUNIT_ASSERT(attr.ulValueLen == sizeof(check));
+
+	CK_MECHANISM mechanism = { type, NULL_PTR, 0 };
+	CK_BYTE zeros[16] = { 0 };
+	CK_BYTE encrypted[16];
+	CK_ULONG blockSize = type == CKM_AES_ECB ? 16 : 8;
+	CK_ULONG length = sizeof(encrypted);
+	rv = CRYPTOKI_F_PTR( C_EncryptInit(hSession, &mechanism, hKey) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	rv = CRYPTOKI_F_PTR( C_Encrypt(hSession, zeros, blockSize, encrypted, &length) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	CPPUNIT_ASSERT(length == blockSize);
+	CPPUNIT_ASSERT(memcmp(check, encrypted, sizeof(check)) == 0);
+}
+
+void DeriveTests::dhDerive(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hPublicKey, CK_OBJECT_HANDLE hPrivateKey, CK_OBJECT_HANDLE &hKey, CK_KEY_TYPE keyType)
 {
 	CK_ATTRIBUTE valAttrib = { CKA_VALUE, NULL_PTR, 0 };
 	CK_RV rv = CRYPTOKI_F_PTR( C_GetAttributeValue(hSession, hPublicKey, &valAttrib, 1) );
@@ -304,14 +326,15 @@ void DeriveTests::dhDerive(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hPublicK
 	mechanism.pParameter = valAttrib.pValue;
 	mechanism.ulParameterLen = valAttrib.ulValueLen;
 	CK_OBJECT_CLASS keyClass = CKO_SECRET_KEY;
-	CK_KEY_TYPE keyType = CKK_GENERIC_SECRET;
 	CK_BBOOL bFalse = CK_FALSE;
 	CK_BBOOL bTrue = CK_TRUE;
-	CK_ULONG secLen = 32;
+	CK_BBOOL isPrivate = keyType == CKK_AES ? CK_TRUE : CK_FALSE;
+	CK_ULONG secLen = keyType == CKK_AES ? 16 : 32;
 	CK_ATTRIBUTE keyAttribs[] = {
 		{ CKA_CLASS, &keyClass, sizeof(keyClass) },
 		{ CKA_KEY_TYPE, &keyType, sizeof(keyType) },
-		{ CKA_PRIVATE, &bFalse, sizeof(bFalse) },
+		{ CKA_PRIVATE, &isPrivate, sizeof(isPrivate) },
+		{ CKA_ENCRYPT, &bTrue, sizeof(bTrue) },
 		{ CKA_SENSITIVE, &bFalse, sizeof(bFalse) },
 		{ CKA_EXTRACTABLE, &bTrue, sizeof(bTrue) },
 		{ CKA_VALUE_LEN, &secLen, sizeof(secLen) }
@@ -326,7 +349,7 @@ void DeriveTests::dhDerive(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hPublicK
 }
 
 #if defined(WITH_ECC) || defined(WITH_EDDSA)
-void DeriveTests::ecdhDerive(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hPublicKey, CK_OBJECT_HANDLE hPrivateKey, CK_OBJECT_HANDLE &hKey, bool useRaw)
+void DeriveTests::ecdhDerive(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hPublicKey, CK_OBJECT_HANDLE hPrivateKey, CK_OBJECT_HANDLE &hKey, bool useRaw, CK_KEY_TYPE keyType)
 {
 	CK_ATTRIBUTE valAttrib = { CKA_EC_POINT, NULL_PTR, 0 };
 	CK_RV rv = CRYPTOKI_F_PTR( C_GetAttributeValue(hSession, hPublicKey, &valAttrib, 1) );
@@ -368,14 +391,14 @@ void DeriveTests::ecdhDerive(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hPubli
 	mechanism.pParameter = &parms;
 	mechanism.ulParameterLen = sizeof(parms);
 	CK_OBJECT_CLASS keyClass = CKO_SECRET_KEY;
-	CK_KEY_TYPE keyType = CKK_GENERIC_SECRET;
 	CK_BBOOL bFalse = CK_FALSE;
 	CK_BBOOL bTrue = CK_TRUE;
-	CK_ULONG secLen = 32;
+	CK_ULONG secLen = keyType == CKK_AES ? 16 : 32;
 	CK_ATTRIBUTE keyAttribs[] = {
 		{ CKA_CLASS, &keyClass, sizeof(keyClass) },
 		{ CKA_KEY_TYPE, &keyType, sizeof(keyType) },
 		{ CKA_PRIVATE, &bFalse, sizeof(bFalse) },
+		{ CKA_ENCRYPT, &bTrue, sizeof(bTrue) },
 		{ CKA_SENSITIVE, &bFalse, sizeof(bFalse) },
 		{ CKA_EXTRACTABLE, &bTrue, sizeof(bTrue) },
 		{ CKA_VALUE_LEN, &secLen, sizeof(secLen) }
@@ -416,6 +439,18 @@ bool DeriveTests::compareSecret(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hKe
 	CPPUNIT_ASSERT(rv == CKR_OK);
 	CPPUNIT_ASSERT(keyAttribs[0].ulValueLen == 32);
 	CPPUNIT_ASSERT(keyAttribs[1].ulValueLen == 3);
+
+	// The check value covers the stored secret after truncation.
+	CK_MECHANISM sha1 = { CKM_SHA_1, NULL_PTR, 0 };
+	CK_BYTE digest[20];
+	CK_ULONG length = sizeof(digest);
+	rv = CRYPTOKI_F_PTR( C_DigestInit(hSession, &sha1) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	rv = CRYPTOKI_F_PTR( C_Digest(hSession, val1, 32, digest, &length) );
+	CPPUNIT_ASSERT(rv == CKR_OK);
+	CPPUNIT_ASSERT(length == sizeof(digest));
+	CPPUNIT_ASSERT(memcmp(check1, digest, sizeof(check1)) == 0);
+
 	return memcmp(val1, val2, 32) == 0 &&
 	       memcmp(check1, check2, 3) == 0;
 }
@@ -459,6 +494,11 @@ void DeriveTests::testDhDerive()
         CPPUNIT_ASSERT(rv == CKR_OK);
         rv = generateDhKeyPair(hSessionRW,IN_SESSION,IS_PUBLIC,IN_SESSION,IS_PUBLIC,hPuk2,hPrk2);
         CPPUNIT_ASSERT(rv == CKR_OK);
+	CK_OBJECT_HANDLE hAes = CK_INVALID_HANDLE;
+	dhDerive(hSessionRW,hPuk1,hPrk2,hAes,CKK_AES);
+	checkCipherKCV(hSessionRW, hAes, CKM_AES_ECB);
+	CPPUNIT_ASSERT(CRYPTOKI_F_PTR( C_DestroyObject(hSessionRW, hAes) ) == CKR_OK);
+
 	CK_OBJECT_HANDLE hKey1 = CK_INVALID_HANDLE;
 	dhDerive(hSessionRW,hPuk1,hPrk2,hKey1);
 	CK_OBJECT_HANDLE hKey2 = CK_INVALID_HANDLE;
@@ -533,6 +573,11 @@ void DeriveTests::testEcdsaDerive()
 	CPPUNIT_ASSERT(rv == CKR_OK);
 	rv = generateEcKeyPair("P-256",hSessionRW,IN_SESSION,IS_PUBLIC,IN_SESSION,IS_PUBLIC,hPuk2,hPrk2);
 	CPPUNIT_ASSERT(rv == CKR_OK);
+	CK_OBJECT_HANDLE hAes = CK_INVALID_HANDLE;
+	ecdhDerive(hSessionRW,hPuk1,hPrk2,hAes,true,CKK_AES);
+	checkCipherKCV(hSessionRW, hAes, CKM_AES_ECB);
+	CPPUNIT_ASSERT(CRYPTOKI_F_PTR( C_DestroyObject(hSessionRW, hAes) ) == CKR_OK);
+
 	CK_OBJECT_HANDLE hKey1 = CK_INVALID_HANDLE;
 	ecdhDerive(hSessionRW,hPuk1,hPrk2,hKey1,true);
 	CK_OBJECT_HANDLE hKey2 = CK_INVALID_HANDLE;
@@ -613,6 +658,11 @@ void DeriveTests::testEddsaDerive(const char* alg)
 	CPPUNIT_ASSERT(rv == CKR_OK);
 	rv = generateEdKeyPair(alg,hSessionRW,IN_SESSION,IS_PUBLIC,IN_SESSION,IS_PUBLIC,hPuk2,hPrk2);
 	CPPUNIT_ASSERT(rv == CKR_OK);
+	CK_OBJECT_HANDLE hAes = CK_INVALID_HANDLE;
+	ecdhDerive(hSessionRW,hPuk1,hPrk2,hAes,true,CKK_AES);
+	checkCipherKCV(hSessionRW, hAes, CKM_AES_ECB);
+	CPPUNIT_ASSERT(CRYPTOKI_F_PTR( C_DestroyObject(hSessionRW, hAes) ) == CKR_OK);
+
 	CK_OBJECT_HANDLE hKey1 = CK_INVALID_HANDLE;
 	ecdhDerive(hSessionRW,hPuk1,hPrk2,hKey1,true);
 	CK_OBJECT_HANDLE hKey2 = CK_INVALID_HANDLE;
@@ -743,18 +793,17 @@ void DeriveTests::symDerive(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hKey, C
 	}
 	CPPUNIT_ASSERT(rv == CKR_OK);
 
-	// Check that KCV has been set
-	CK_ATTRIBUTE checkAttribs[] = {
-		{ CKA_CHECK_VALUE, NULL_PTR, 0 }
-	};
-	CK_BYTE check[3];
-	checkAttribs[0].pValue = check;
-	checkAttribs[0].ulValueLen = sizeof(check);
-	rv = CRYPTOKI_F_PTR( C_GetAttributeValue(hSession, hDerive, checkAttribs, 1) );
-	CPPUNIT_ASSERT(rv == CKR_OK);
-	CPPUNIT_ASSERT(checkAttribs[0].ulValueLen == 3);
+	if (keyType == CKK_GENERIC_SECRET)
+	{
+		CK_BYTE check[3];
+		CK_ATTRIBUTE attr = { CKA_CHECK_VALUE, check, sizeof(check) };
+		rv = CRYPTOKI_F_PTR( C_GetAttributeValue(hSession, hDerive, &attr, 1) );
+		CPPUNIT_ASSERT(rv == CKR_OK);
+		CPPUNIT_ASSERT(attr.ulValueLen == sizeof(check));
+		return;
+	}
 
-	if (keyType == CKK_GENERIC_SECRET) return;
+	checkCipherKCV(hSession, hDerive, mechEncrypt.mechanism);
 
 	CK_BYTE cipherText[300];
 	CK_ULONG ulCipherTextLen;
@@ -1092,6 +1141,18 @@ void DeriveTests::testMiscDerivations() {
             { CKA_EXTRACTABLE, &bTrue, sizeof(bTrue) },
             { CKA_VALUE_LEN, &bytes, sizeof(bytes) },
     };
+
+    // A zero-length CKA_CHECK_VALUE requests no check value.
+    CK_ATTRIBUTE noCheck[] = {
+        { CKA_PRIVATE, &bFalse, sizeof(bFalse) },
+        { CKA_CHECK_VALUE, NULL_PTR, 0 }
+    };
+    rv = CRYPTOKI_F_PTR( C_DeriveKey(hSessionRW, &mechanism, hKeyAes, noCheck, 2, &hDerive) );
+    CPPUNIT_ASSERT(rv == CKR_OK);
+    rv = CRYPTOKI_F_PTR( C_GetAttributeValue(hSessionRW, hDerive, &noCheck[1], 1) );
+    CPPUNIT_ASSERT(rv == CKR_OK);
+    CPPUNIT_ASSERT(noCheck[1].ulValueLen == 0);
+    CPPUNIT_ASSERT(CRYPTOKI_F_PTR( C_DestroyObject(hSessionRW, hDerive) ) == CKR_OK);
 
     // Expected value
     CK_BYTE prepended[] = {
