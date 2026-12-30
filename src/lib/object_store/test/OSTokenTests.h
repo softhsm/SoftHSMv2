@@ -46,6 +46,9 @@ class OSTokenTests : public CppUnit::TestFixture
 	CPPUNIT_TEST(testDeleteObjectIgnoresLockRemovalFailure);
 #endif
 	CPPUNIT_TEST(testClearToken);
+#ifndef _WIN32
+	CPPUNIT_TEST(testWriteAfterDelete);
+#endif
 	CPPUNIT_TEST_SUITE_END();
 
 public:
@@ -57,6 +60,9 @@ public:
 	void testDeleteObjectIgnoresLockRemovalFailure();
 #endif
 	void testClearToken();
+#ifndef _WIN32
+	void testWriteAfterDelete();
+#endif
 
 	void setUp();
 	void tearDown();

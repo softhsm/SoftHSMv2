@@ -74,7 +74,7 @@ ObjectFile::ObjectFile(OSToken* parent, std::string inPath, int inUmask, std::st
 		DEBUG_MSG("Created new object %s", path.c_str());
 
 		// Create an empty object file
-		store();
+		store(false, true);
 	}
 
 }
@@ -623,62 +623,16 @@ bool ObjectFile::writeContents(File &objectFile)
 	return true;
 }
 
-// Common write part in store()
+// Rewrite the object in place
 // called with objectFile locked and returns with objectFile unlocked
-bool ObjectFile::writeAttributes(File &objectFile, bool canReplace)
+bool ObjectFile::writeAttributes(File &objectFile)
 {
-	bool written = false;
+	bool written = gen->sync(objectFile) && objectFile.truncate() && writeContents(objectFile);
 
-	if (!gen->sync(objectFile))
+	if (!written)
 	{
-		DEBUG_MSG("Failed to synchronize generation number from object %s", path.c_str());
-
-		objectFile.unlock();
-
-		return false;
+		DEBUG_MSG("Failed to rewrite object %s", path.c_str());
 	}
-
-	// Write a new file and move it over the old one, so that the object is
-	// never left half written if we get interrupted.
-	if (canReplace)
-	{
-		std::string newPath = path + ".new";
-		File newFile(newPath, umask, true, true, true);
-
-		// The new file must stay accessible to the same users. If that is not
-		// possible, then the object is written in place.
-		if (newFile.isValid() && newFile.copyOwnership(objectFile))
-		{
-			written = writeContents(newFile) && newFile.moveTo(path);
-
-			if (!written)
-			{
-				DEBUG_MSG("Failed to replace object %s", path.c_str());
-
-				::remove(newPath.c_str());
-			}
-
-			objectFile.unlock();
-
-			return written;
-		}
-
-		if (newFile.isValid())
-		{
-			::remove(newPath.c_str());
-		}
-	}
-
-	if (!objectFile.truncate())
-	{
-		DEBUG_MSG("Failed to reset object %s", path.c_str());
-
-		objectFile.unlock();
-
-		return false;
-	}
-
-	written = writeContents(objectFile);
 
 	objectFile.unlock();
 
@@ -686,7 +640,7 @@ bool ObjectFile::writeAttributes(File &objectFile, bool canReplace)
 }
 
 // Write the object to background storage
-void ObjectFile::store(bool isCommit /* = false */)
+void ObjectFile::store(bool isCommit /* = false */, bool isNew /* = false */)
 {
 	// Check if we're in the middle of a transaction
 	if (!isCommit && inTransaction)
@@ -701,27 +655,34 @@ void ObjectFile::store(bool isCommit /* = false */)
 		return;
 	}
 
-	if (!isCommit) {
-		MutexLocker lock(objectMutex);
-		File lockFile(lockpath, umask, false, true, true);
-
-		// The object file itself can be replaced, so the lock file is what
-		// keeps two writers apart. It is already locked during a transaction.
-		storeLocked(lockFile.isValid() && lockFile.lock());
-	}
-	else
+#ifndef _WIN32
+	if (isCommit)
 	{
-		storeLocked(true);
-	}
-}
+		// The transaction already holds the mutex and the lock file
+		replaceObject(isNew);
 
-// Write the object to background storage while holding the lock file
-void ObjectFile::storeLocked(bool canReplace)
-{
-#ifdef _WIN32
-	// An open file can't be replaced on Windows
-	canReplace = false;
-#endif
+		return;
+	}
+
+	MutexLocker lock(objectMutex);
+
+	// The object file itself gets replaced, so the lock file is what keeps
+	// other processes from writing or deleting the object.
+	File lockFile(lockpath, umask, false, true, true);
+
+	if (!lockFile.isValid() || !lockFile.lock())
+	{
+		ERROR_MSG("Cannot lock object %s for writing", path.c_str());
+
+		valid = false;
+
+		return;
+	}
+
+	replaceObject(isNew);
+#else
+	// An open file can't be replaced on Windows, write in place
+	(void)isNew;
 
 	File objectFile(path, umask, true, true, true, false);
 
@@ -736,16 +697,99 @@ void ObjectFile::storeLocked(bool canReplace)
 
 	objectFile.lock();
 
-	if (!writeAttributes(objectFile, canReplace))
+	if (!isCommit)
+	{
+		MutexLocker lock(objectMutex);
+		File lockFile(lockpath, umask, false, true, true);
+
+		valid = writeAttributes(objectFile);
+	}
+	else
+	{
+		valid = writeAttributes(objectFile);
+	}
+
+	if (!valid)
 	{
 		ERROR_MSG("Failed to write attributes to object %s", path.c_str());
+	}
+#endif
+}
+
+#ifndef _WIN32
+// Write a new file and move it over the old one, so that the object is never
+// left half written if we get interrupted
+// called with the mutex and the lock file locked
+void ObjectFile::replaceObject(bool isNew)
+{
+	// Only a new object is created, one that is gone has been deleted
+	File objectFile(path, umask, true, true, isNew, false);
+
+	if (!objectFile.isValid())
+	{
+		ERROR_MSG("Cannot open object %s for writing", path.c_str());
 
 		valid = false;
 
 		return;
 	}
 
-	valid = true;
+	std::string newPath = path + ".new";
+	File newFile(newPath, umask, true, true, true);
+
+	// The new file must stay accessible to the same users
+	if (newFile.isValid() && newFile.copyOwnership(objectFile))
+	{
+		valid = gen->sync(objectFile) && writeContents(newFile) && newFile.moveTo(path);
+	}
+	else
+	{
+		DEBUG_MSG("Cannot replace object %s, writing in place", path.c_str());
+
+		objectFile.lock();
+
+		valid = writeAttributes(objectFile);
+	}
+
+	if (File::exists(newPath))
+	{
+		::remove(newPath.c_str());
+	}
+
+	if (!valid)
+	{
+		ERROR_MSG("Failed to write attributes to object %s", path.c_str());
+	}
+}
+#endif
+
+// Remove the object from the token directory
+bool ObjectFile::removeFrom(Directory& dir)
+{
+	MutexLocker lock(objectMutex);
+
+#ifndef _WIN32
+	// Keep other processes from putting the object back while we remove it
+	File lockFile(lockpath, umask, false, true, true);
+
+	if (!lockFile.isValid() || !lockFile.lock())
+	{
+		WARNING_MSG("Failed to lock object %s before removing it", path.c_str());
+	}
+#endif
+
+	if (!dir.remove(getFilename()))
+	{
+		return false;
+	}
+
+	// This is left behind if a process was killed while writing the object
+	if (File::exists(path + ".new"))
+	{
+		dir.remove(getFilename() + ".new");
+	}
+
+	return true;
 }
 
 // Discard the cached attributes
