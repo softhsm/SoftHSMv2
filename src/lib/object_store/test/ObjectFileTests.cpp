@@ -32,6 +32,8 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <atomic>
+#include <thread>
 #include <string.h>
 #include <cppunit/extensions/HelperMacros.h>
 #include "ObjectFileTests.h"
@@ -913,3 +915,131 @@ void ObjectFileTests::testDestroyObjectFails()
 	CPPUNIT_ASSERT(!testIF->destroyObject());
 }
 
+void ObjectFileTests::testConcurrentRefresh()
+{
+#ifndef _WIN32
+	ObjectFile testObject(NULL, "testdir/test.object", DEFAULT_UMASK, "testdir/test.lock", true);
+#else
+	ObjectFile testObject(NULL, "testdir\\test.object", DEFAULT_UMASK, "testdir\\test.lock", true);
+#endif
+
+	CPPUNIT_ASSERT(testObject.isValid());
+	CPPUNIT_ASSERT(testObject.setAttribute(CKA_TOKEN, OSAttribute(true)));
+
+	const unsigned long rounds = 25000;
+	std::atomic<bool> done(false);
+	std::atomic<unsigned long> missingInReader(0);
+	unsigned long lostInWriter = 0;
+	unsigned long failedCommits = 0;
+
+	// Readers refresh the object before they use it, as the C_ functions do
+	auto read = [&]()
+	{
+		while (!done)
+		{
+			testObject.isValid();
+
+			if (!testObject.attributeExists(CKA_TOKEN)) missingInReader++;
+		}
+	};
+
+	std::thread reader1(read);
+	std::thread reader2(read);
+
+	for (unsigned long i = 1; i <= rounds; i++)
+	{
+		if (!testObject.startTransaction(OSObject::ReadWrite))
+		{
+			failedCommits++;
+			continue;
+		}
+
+		testObject.setAttribute(CKA_VALUE_BITS, OSAttribute(i));
+
+		if (testObject.getUnsignedLongValue(CKA_VALUE_BITS, 0) != i) lostInWriter++;
+
+		if (!testObject.commitTransaction()) failedCommits++;
+	}
+
+	done = true;
+	reader1.join();
+	reader2.join();
+
+	CPPUNIT_ASSERT_EQUAL(0UL, missingInReader.load());
+	CPPUNIT_ASSERT_EQUAL(0UL, lostInWriter);
+	CPPUNIT_ASSERT_EQUAL(0UL, failedCommits);
+	CPPUNIT_ASSERT_EQUAL(rounds, testObject.getUnsignedLongValue(CKA_VALUE_BITS, 0));
+
+	// An update from another instance makes the next refresh read the file back
+	ObjectFile otherObject(NULL, "testdir/test.object", DEFAULT_UMASK, "testdir/test.lock");
+	const unsigned long updates = 1000;
+	std::atomic<bool> updated(false);
+	std::atomic<unsigned long> missingInReload(0);
+	unsigned long missedUpdates = 0;
+
+	std::thread reader3([&]()
+	{
+		while (!updated)
+		{
+			if (!testObject.attributeExists(CKA_TOKEN)) missingInReload++;
+		}
+	});
+
+	for (unsigned long i = 1; i <= updates; i++)
+	{
+		otherObject.setAttribute(CKA_VALUE_BITS, OSAttribute(rounds + i));
+		testObject.isValid();
+
+		if (testObject.getUnsignedLongValue(CKA_VALUE_BITS, 0) != rounds + i) missedUpdates++;
+	}
+
+	updated = true;
+	reader3.join();
+
+	CPPUNIT_ASSERT_EQUAL(0UL, missingInReload.load());
+	CPPUNIT_ASSERT_EQUAL(0UL, missedUpdates);
+}
+
+void ObjectFileTests::testConcurrentAbort()
+{
+#ifndef _WIN32
+	ObjectFile testObject(NULL, "testdir/test.object", DEFAULT_UMASK, "testdir/test.lock", true);
+#else
+	ObjectFile testObject(NULL, "testdir\\test.object", DEFAULT_UMASK, "testdir\\test.lock", true);
+#endif
+
+	const unsigned long committed = 1;
+	const unsigned long aborted = 2;
+
+	CPPUNIT_ASSERT(testObject.isValid());
+	CPPUNIT_ASSERT(testObject.setAttribute(CKA_VALUE_BITS, OSAttribute(committed)));
+
+	const unsigned long rounds = 5000;
+	std::atomic<unsigned long> staleStarts(0);
+	std::atomic<unsigned long> failedAborts(0);
+
+	// Every transaction is aborted, so each one must start from the committed value
+	auto abort = [&]()
+	{
+		for (unsigned long i = 0; i < rounds; i++)
+		{
+			while (!testObject.startTransaction(OSObject::ReadWrite)) std::this_thread::yield();
+
+			if (testObject.getUnsignedLongValue(CKA_VALUE_BITS, 0) != committed) staleStarts++;
+
+			testObject.setAttribute(CKA_VALUE_BITS, OSAttribute(aborted));
+
+			if (!testObject.abortTransaction()) failedAborts++;
+		}
+	};
+
+	std::thread thread1(abort);
+	std::thread thread2(abort);
+
+	thread1.join();
+	thread2.join();
+
+	CPPUNIT_ASSERT_EQUAL(0UL, staleStarts.load());
+	CPPUNIT_ASSERT_EQUAL(0UL, failedAborts.load());
+	CPPUNIT_ASSERT_EQUAL(committed, testObject.getUnsignedLongValue(CKA_VALUE_BITS, 0));
+}
