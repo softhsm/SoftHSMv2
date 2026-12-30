@@ -519,28 +519,9 @@ void ObjectFile::refresh(bool isFirstTime /* = false */)
 	valid = true;
 }
 
-// Common write part in store()
-// called with objectFile locked and returns with objectFile unlocked
-bool ObjectFile::writeAttributes(File &objectFile)
+// Write the generation number and the attributes to a file
+bool ObjectFile::writeContents(File &objectFile)
 {
-	if (!gen->sync(objectFile))
-	{
-		DEBUG_MSG("Failed to synchronize generation number from object %s", path.c_str());
-
-		objectFile.unlock();
-
-		return false;
-	}
-
-	if (!objectFile.truncate())
-	{
-		DEBUG_MSG("Failed to reset object %s", path.c_str());
-
-		objectFile.unlock();
-
-		return false;
-	}
-
 	gen->update();
 
 	unsigned long newGen = gen->get();
@@ -550,8 +531,6 @@ bool ObjectFile::writeAttributes(File &objectFile)
 		DEBUG_MSG("Failed to write new generation number to object %s", path.c_str());
 
 		gen->rollback();
-
-		objectFile.unlock();
 
 		return false;
 	}
@@ -570,8 +549,6 @@ bool ObjectFile::writeAttributes(File &objectFile)
 		{
 			DEBUG_MSG("Failed to write PKCS #11 attribute type to object %s", path.c_str());
 
-			objectFile.unlock();
-
 			return false;
 		}
 
@@ -583,8 +560,6 @@ bool ObjectFile::writeAttributes(File &objectFile)
 			if (!objectFile.writeULong(osAttrType) || !objectFile.writeBool(value))
 			{
 				DEBUG_MSG("Failed to write attribute to object %s", path.c_str());
-
-				objectFile.unlock();
 
 				return false;
 			}
@@ -598,8 +573,6 @@ bool ObjectFile::writeAttributes(File &objectFile)
 			{
 				DEBUG_MSG("Failed to write attribute to object %s", path.c_str());
 
-				objectFile.unlock();
-
 				return false;
 			}
 		}
@@ -611,8 +584,6 @@ bool ObjectFile::writeAttributes(File &objectFile)
 			if (!objectFile.writeULong(osAttrType) || !objectFile.writeByteString(value))
 			{
 				DEBUG_MSG("Failed to write attribute to object %s", path.c_str());
-
-				objectFile.unlock();
 
 				return false;
 			}
@@ -626,8 +597,6 @@ bool ObjectFile::writeAttributes(File &objectFile)
 			{
 				DEBUG_MSG("Failed to write attribute to object %s", path.c_str());
 
-				objectFile.unlock();
-
 				return false;
 			}
 		}
@@ -640,8 +609,6 @@ bool ObjectFile::writeAttributes(File &objectFile)
 			{
 				DEBUG_MSG("Failed to write attribute to object %s", path.c_str());
 
-				objectFile.unlock();
-
 				return false;
 			}
 		}
@@ -649,15 +616,73 @@ bool ObjectFile::writeAttributes(File &objectFile)
 		{
 			DEBUG_MSG("Unknown attribute type for object %s", path.c_str());
 
-			objectFile.unlock();
-
 			return false;
 		}
 	}
 
+	return true;
+}
+
+// Common write part in store()
+// called with objectFile locked and returns with objectFile unlocked
+bool ObjectFile::writeAttributes(File &objectFile, bool canReplace)
+{
+	bool written = false;
+
+	if (!gen->sync(objectFile))
+	{
+		DEBUG_MSG("Failed to synchronize generation number from object %s", path.c_str());
+
+		objectFile.unlock();
+
+		return false;
+	}
+
+	// Write a new file and move it over the old one, so that the object is
+	// never left half written if we get interrupted.
+	if (canReplace)
+	{
+		std::string newPath = path + ".new";
+		File newFile(newPath, umask, true, true, true);
+
+		// The new file must stay accessible to the same users. If that is not
+		// possible, then the object is written in place.
+		if (newFile.isValid() && newFile.copyOwnership(objectFile))
+		{
+			written = writeContents(newFile) && newFile.moveTo(path);
+
+			if (!written)
+			{
+				DEBUG_MSG("Failed to replace object %s", path.c_str());
+
+				::remove(newPath.c_str());
+			}
+
+			objectFile.unlock();
+
+			return written;
+		}
+
+		if (newFile.isValid())
+		{
+			::remove(newPath.c_str());
+		}
+	}
+
+	if (!objectFile.truncate())
+	{
+		DEBUG_MSG("Failed to reset object %s", path.c_str());
+
+		objectFile.unlock();
+
+		return false;
+	}
+
+	written = writeContents(objectFile);
+
 	objectFile.unlock();
 
-	return true;
+	return written;
 }
 
 // Write the object to background storage
@@ -676,6 +701,28 @@ void ObjectFile::store(bool isCommit /* = false */)
 		return;
 	}
 
+	if (!isCommit) {
+		MutexLocker lock(objectMutex);
+		File lockFile(lockpath, umask, false, true, true);
+
+		// The object file itself can be replaced, so the lock file is what
+		// keeps two writers apart. It is already locked during a transaction.
+		storeLocked(lockFile.isValid() && lockFile.lock());
+	}
+	else
+	{
+		storeLocked(true);
+	}
+}
+
+// Write the object to background storage while holding the lock file
+void ObjectFile::storeLocked(bool canReplace)
+{
+#ifdef _WIN32
+	// An open file can't be replaced on Windows
+	canReplace = false;
+#endif
+
 	File objectFile(path, umask, true, true, true, false);
 
 	if (!objectFile.isValid())
@@ -689,29 +736,13 @@ void ObjectFile::store(bool isCommit /* = false */)
 
 	objectFile.lock();
 
-	if (!isCommit) {
-		MutexLocker lock(objectMutex);
-		File lockFile(lockpath, umask, false, true, true);
-
-		if (!writeAttributes(objectFile))
-		{
-			ERROR_MSG("Failed to write attributes to object %s", path.c_str());
-
-			valid = false;
-
-			return;
-		}
-	}
-	else
+	if (!writeAttributes(objectFile, canReplace))
 	{
-		if (!writeAttributes(objectFile))
-		{
-			ERROR_MSG("Failed to commit attributes to object %s", path.c_str());
+		ERROR_MSG("Failed to write attributes to object %s", path.c_str());
 
-			valid = false;
+		valid = false;
 
-			return;
-		}
+		return;
 	}
 
 	valid = true;

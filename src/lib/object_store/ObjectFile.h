@@ -120,7 +120,13 @@ private:
 	void store(bool isCommit = false);
 
 	// Store subroutine
-	bool writeAttributes(File &objectFile);
+	bool writeAttributes(File &objectFile, bool canReplace);
+
+	// Write the generation number and the attributes to a file
+	bool writeContents(File &objectFile);
+
+	// Write the object to background storage while holding the lock file
+	void storeLocked(bool canReplace);
 
 	// Discard the cached attributes
 	void discardAttributes();

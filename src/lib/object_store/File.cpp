@@ -780,3 +780,53 @@ bool File::flush()
 	return valid && !fflush(stream);
 }
 
+// Give the file the same owner, group and mode as the other file
+bool File::copyOwnership(File& other)
+{
+#ifndef _WIN32
+	struct stat from, to;
+
+	if (!valid || !other.valid) return false;
+
+	if (fstat(fileno(other.stream), &from) != 0 || fstat(fileno(stream), &to) != 0)
+	{
+		return false;
+	}
+
+	if ((from.st_uid != to.st_uid || from.st_gid != to.st_gid) &&
+	    fchown(fileno(stream), from.st_uid, from.st_gid) != 0)
+	{
+		return false;
+	}
+
+	return fchmod(fileno(stream), from.st_mode & 07777) == 0;
+#else
+	(void)other;
+
+	return false;
+#endif
+}
+
+// Flush the file and move it to a new path, replacing any existing file
+bool File::moveTo(const std::string& newPath)
+{
+#ifndef _WIN32
+	if (!flush()) return false;
+
+	if (::rename(path.c_str(), newPath.c_str()) != 0)
+	{
+		ERROR_MSG("Could not move the file (%s): %s", strerror(errno), path.c_str());
+
+		return false;
+	}
+
+	path = newPath;
+
+	return true;
+#else
+	(void)newPath;
+
+	return false;
+#endif
+}
+
