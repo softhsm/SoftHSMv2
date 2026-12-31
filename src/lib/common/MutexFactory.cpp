@@ -33,7 +33,7 @@
 #include "config.h"
 #include "MutexFactory.h"
 #include "osmutex.h"
-#include <memory>
+#include <new>
 #include <stddef.h>
 
 /*****************************************************************************
@@ -111,12 +111,14 @@ MutexFactory::~MutexFactory()
 // Return the one-and-only instance
 MutexFactory* MutexFactory::i()
 {
-	if (!instance->get())
-	{
-		instance->reset(new MutexFactory());
-	}
-
-	return instance->get();
+	// Mutex callbacks must remain available during static teardown (#897).
+#ifdef HAVE_CXX11
+	alignas(MutexFactory) static unsigned char storage[sizeof(MutexFactory)];
+	static MutexFactory* const factory = ::new (storage) MutexFactory();
+#else
+	static MutexFactory* const factory = new MutexFactory();
+#endif
+	return factory;
 }
 
 // Get a mutex instance
