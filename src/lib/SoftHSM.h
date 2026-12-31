@@ -215,12 +215,10 @@ private:
 	// fires, and would then be operating on an already-destroyed
 	// singleton.
 	//
-	// The smart pointer itself is therefore heap-allocated once and
-	// deliberately never freed - the same "leaky singleton" idiom
-	// used by e.g. Drake's never_destroyed<T> - while still using it
-	// (not a raw pointer) to own and manage the SoftHSM object's own
-	// lifetime, which is destroyed exactly once, only via the
-	// explicit C_Finalize()/reset() path below.
+	// The smart pointer is therefore kept alive through static teardown
+	// (e.g. Drake's never_destroyed<T>). Its reset() still manages
+	// the lifetime of the SoftHSM object via the explicit
+	// C_Finalize()/reset() path below.
 #ifdef HAVE_CXX11
 	static std::unique_ptr<SoftHSM>* instance;
 #else

@@ -46,13 +46,6 @@
 #include <time.h>
 
 #include "config.h"
-#include "MutexFactory.h"
-
-#ifdef HAVE_CXX11
-std::unique_ptr<MutexFactory>* MutexFactory::instance = new std::unique_ptr<MutexFactory>();
-#else
-std::auto_ptr<MutexFactory>* MutexFactory::instance = new std::auto_ptr<MutexFactory>();
-#endif
 
 class MyProgressListener : public CppUnit::TextTestProgressListener
 {

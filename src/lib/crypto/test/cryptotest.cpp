@@ -41,7 +41,6 @@
 #include <fstream>
 
 #include "config.h"
-#include "MutexFactory.h"
 #include "SecureMemoryRegistry.h"
 
 #ifdef WITH_OPENSSL
@@ -56,7 +55,6 @@
 // Initialise the one-and-only instance
 #ifdef HAVE_CXX11
 
-std::unique_ptr<MutexFactory>* MutexFactory::instance = new std::unique_ptr<MutexFactory>();
 std::unique_ptr<SecureMemoryRegistry>* SecureMemoryRegistry::instance = new std::unique_ptr<SecureMemoryRegistry>();
 #if defined(WITH_OPENSSL)
 std::unique_ptr<OSSLCryptoFactory>* OSSLCryptoFactory::instance = new std::unique_ptr<OSSLCryptoFactory>();
@@ -66,7 +64,6 @@ std::unique_ptr<BotanCryptoFactory>* BotanCryptoFactory::instance = new std::uni
 
 #else
 
-std::auto_ptr<MutexFactory>* MutexFactory::instance = new std::auto_ptr<MutexFactory>();
 std::auto_ptr<SecureMemoryRegistry>* SecureMemoryRegistry::instance = new std::auto_ptr<SecureMemoryRegistry>();
 #if defined(WITH_OPENSSL)
 std::auto_ptr<OSSLCryptoFactory>* OSSLCryptoFactory::instance = new std::auto_ptr<OSSLCryptoFactory>();
@@ -79,8 +76,8 @@ std::auto_ptr<BotanCryptoFactory>* BotanCryptoFactory::instance = new std::auto_
 int main(int /*argc*/, char** /*argv*/)
 {
 #if defined(WITH_OPENSSL) && OPENSSL_VERSION_NUMBER >= 0x30000000L
-	OSSL_PROVIDER_load(NULL, "legacy");
-	OSSL_PROVIDER_load(NULL, "default");
+	OSSL_PROVIDER* legacyProvider = OSSL_PROVIDER_load(NULL, "legacy");
+	OSSL_PROVIDER* defaultProvider = OSSL_PROVIDER_load(NULL, "default");
 #endif
 
 	CppUnit::TestResult controller;
@@ -103,6 +100,11 @@ int main(int /*argc*/, char** /*argv*/)
 	consoleOutputter.write();
 
 	CryptoFactory::reset();
+
+#if defined(WITH_OPENSSL) && OPENSSL_VERSION_NUMBER >= 0x30000000L
+	OSSL_PROVIDER_unload(defaultProvider);
+	OSSL_PROVIDER_unload(legacyProvider);
+#endif
 
 	return result.wasSuccessful() ? 0 : 1;
 }

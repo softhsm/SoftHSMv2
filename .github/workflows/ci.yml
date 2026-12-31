@@ -103,6 +103,13 @@ jobs:
             name-suffix: " and DB object store"
             configure-options: --with-objectstore-backend-db --with-test-objectstore-backend=db
             cxxflags: -g -O2
+          # Memory errors and undefined behavior stop the tests
+          - version: "3.5.10"
+            sha256: "809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03"
+            dir: /usr/local/openssl-3.5
+            name-suffix: " and ASan and UBSan"
+            cflags: &sanitizers -g -O2 -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=undefined
+            cxxflags: *sanitizers
     steps:
       - uses: actions/checkout@v6
       - name: Prepare
@@ -128,6 +135,7 @@ jobs:
           sudo ln -sf lib64 lib
       - name: Build
         env:
+          CFLAGS: ${{ matrix.cflags || '-g -O2' }}
           CXXFLAGS: ${{ matrix.cxxflags || '-g -O2 -Werror' }}
           OPENSSL_INSTALL_DIR: ${{ matrix.dir }}
           LDFLAGS: "-Wl,-rpath,${{ matrix.dir }}/lib64 -L${{ matrix.dir }}/lib64"

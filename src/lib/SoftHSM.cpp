@@ -104,6 +104,7 @@
 
 #include <stdlib.h>
 #include <algorithm>
+#include <new>
 #include <stdexcept>
 
 #ifdef _WIN32
@@ -116,18 +117,27 @@
 
 #ifdef HAVE_CXX11
 
-std::unique_ptr<MutexFactory>* MutexFactory::instance = new std::unique_ptr<MutexFactory>();
-std::unique_ptr<SecureMemoryRegistry>* SecureMemoryRegistry::instance = new std::unique_ptr<SecureMemoryRegistry>();
+// Construct the holders in module storage without registering destructors
+// (#897). Only an explicit reset() destroys the owned objects.
+template <typename T>
+static std::unique_ptr<T>* singletonHolder()
+{
+	using Holder = std::unique_ptr<T>;
+	alignas(Holder) static unsigned char storage[sizeof(Holder)];
+	static Holder* const holder = ::new (storage) Holder();
+	return holder;
+}
+
+std::unique_ptr<SecureMemoryRegistry>* SecureMemoryRegistry::instance = singletonHolder<SecureMemoryRegistry>();
 #if defined(WITH_OPENSSL)
-std::unique_ptr<OSSLCryptoFactory>* OSSLCryptoFactory::instance = new std::unique_ptr<OSSLCryptoFactory>();
+std::unique_ptr<OSSLCryptoFactory>* OSSLCryptoFactory::instance = singletonHolder<OSSLCryptoFactory>();
 #else
-std::unique_ptr<BotanCryptoFactory>* BotanCryptoFactory::instance = new std::unique_ptr<BotanCryptoFactory>();
+std::unique_ptr<BotanCryptoFactory>* BotanCryptoFactory::instance = singletonHolder<BotanCryptoFactory>();
 #endif
-std::unique_ptr<SoftHSM>* SoftHSM::instance = new std::unique_ptr<SoftHSM>();
+std::unique_ptr<SoftHSM>* SoftHSM::instance = singletonHolder<SoftHSM>();
 
 #else
 
-std::auto_ptr<MutexFactory>* MutexFactory::instance = new std::auto_ptr<MutexFactory>();
 std::auto_ptr<SecureMemoryRegistry>* SecureMemoryRegistry::instance = new std::auto_ptr<SecureMemoryRegistry>();
 #if defined(WITH_OPENSSL)
 std::auto_ptr<OSSLCryptoFactory>* OSSLCryptoFactory::instance = new std::auto_ptr<OSSLCryptoFactory>();
